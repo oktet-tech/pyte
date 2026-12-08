@@ -191,7 +191,14 @@ class Test:
         return value
 
     def cleanup(self, fn: Callable, *args, **kwargs) -> None:
-        """Register fn to run at test end (LIFO), pass or fail."""
+        """Register fn to run at test end (LIFO), pass or fail.
+
+        What fn raises is logged, and the test ends as failed when its
+        body had passed.  A TestFail, what t.fail() raises, is the
+        cleanup asking for that failure once the body is over: it is
+        logged in one line, as a failure in the body is.  Any other
+        exception is logged with its stack, for the bug it is.
+        """
         self._cleanups.append((fn, args, kwargs))
 
     def finalize(self, fn: Callable, *args, **kwargs) -> None:
@@ -290,12 +297,18 @@ class Test:
         for fn, args, kwargs in reversed(self._cleanups):
             try:
                 fn(*args, **kwargs)
-            except BaseException:  # noqa: BLE001
+            except BaseException as exc:  # noqa: BLE001
                 # BaseException, not Exception: this runs inside
                 # start()'s finally, so an interrupt (or a SystemExit
                 # from a cleanup) escaping here would skip env.close()
                 # and leave _current pointing at a dead test.
-                log.error("cleanup failed:\n" + _format_exc_chain())
+                if isinstance(exc, TestFail):
+                    # Asked for: t.fail() from a cleanup. The verdict,
+                    # or the text, says it, as for a failure in the
+                    # body; the stack would add nothing but noise.
+                    log.error(f"Cleanup failed the test: {exc}")
+                else:
+                    log.error("cleanup failed:\n" + _format_exc_chain())
                 ok = False
         return ok
 

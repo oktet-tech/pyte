@@ -503,3 +503,40 @@ def test_env_close_failure_reports_the_remote_traceback(lib, monkeypatch):
     logged = _errors(lib, "env close failed")
     assert len(logged) == 1
     assert logged[0].count(AGENT_TB) == 1
+
+
+# -- what the end of a test logs when a cleanup fails it ---------------------
+
+@pytest.mark.parametrize("verdict", [True, "The box's core logs a crash"])
+def test_a_cleanup_that_fails_the_test_on_purpose_is_one_line(
+        lib, run_test, verdict):
+    """t.fail() from a cleanup is the test asking to fail once its body
+    is over: the verdict, or the text, says it as they do for a failure
+    in the body, and the stack adds nothing but noise."""
+
+    def body(t):
+        t.cleanup(lambda: t.fail("3 handler crash(s) in the core's log",
+                                 verdict=verdict))
+
+    assert run_test(body) == 1
+    err_logs = lib.texts(FakeShimLib.TE_LL_ERROR)
+    assert ("Cleanup failed the test: 3 handler crash(s) in the core's log"
+            in err_logs)
+    assert not any("Traceback" in txt or txt.startswith("cleanup failed")
+                   for txt in err_logs)
+
+
+def test_a_cleanup_that_raises_by_accident_keeps_its_traceback(lib, run_test):
+    """An exception a cleanup did not mean is a bug to find: its stack
+    stays in the log."""
+
+    def body(t):
+        def boom():
+            raise RuntimeError("bug in the cleanup")
+        t.cleanup(boom)
+
+    assert run_test(body) == 1
+    err_logs = lib.texts(FakeShimLib.TE_LL_ERROR)
+    assert any(txt.startswith("cleanup failed:")
+               and "Traceback" in txt
+               and "bug in the cleanup" in txt for txt in err_logs)
