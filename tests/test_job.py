@@ -39,11 +39,15 @@ class FakeLib:
         self._wrapper = object()  # sentinel handle
         #: queued (data: bytes, eos: bool) pairs for receive_many
         self.recv_bufs = []
+        #: lists of such pairs, one per receive_many call, first
+        self.recv_batches = []
         self.recv_rc = 0
         #: queued (data: bytes, eos: bool) pairs for single receive
         self.recv_queue = []
         #: rc-steering knobs for destroy()/create() failure tests
         self.destroy_rc = 0
+        self.stop_rc = 0
+        self.send_rc = 0
         self.factory_destroy_rc = 0
         self.in_channel_rc = 0
         #: job handle -> current tracing state (1 = on, 0 = off), as
@@ -68,8 +72,11 @@ class FakeLib:
                               datas, lens, eos, count):
         self.calls.append(("receive_many", list(flts), n, timeout_ms,
                            max_count))
-        bufs = self.recv_bufs if max_count == 0 \
-            else self.recv_bufs[:max_count]
+        # Queued batches are handed out one per call; without them
+        # every call answers recv_bufs.
+        source = self.recv_batches.pop(0) if self.recv_batches \
+            else self.recv_bufs
+        bufs = source if max_count == 0 else source[:max_count]
         datas[0] = [d for d, _ in bufs]
         lens[0] = [len(d) for d, _ in bufs]
         eos[0] = [1 if e else 0 for _, e in bufs]
@@ -131,7 +138,7 @@ class FakeLib:
 
     def pyte_job_send(self, chan_h, raw, length):
         self.calls.append(("send", chan_h, bytes(raw), length))
-        return 0
+        return self.send_rc
 
     def pyte_job_factory_rpc(self, srv_h, fac):
         self.calls.append(("factory_rpc", srv_h))
@@ -153,7 +160,7 @@ class FakeLib:
 
     def pyte_job_stop(self, job_h, signo, timeout_ms):
         self.calls.append(("stop", job_h, signo, timeout_ms))
-        return 0
+        return self.stop_rc
 
     def pyte_job_kill(self, job_h, signo):
         self.calls.append(("kill", job_h, signo))
@@ -363,9 +370,45 @@ def test_read_all_decodes_across_chunk_boundaries(monkeypatch):
     """b"caf\\xc3" + b"\\xa9!" is valid UTF-8 "café!" once joined."""
     lib = _fake_shim(monkeypatch)
     flt = _fake_filter(lib)
-    lib.recv_queue = [(b"caf\xc3", False), (b"\xa9!", False), (b"", True)]
+    lib.recv_bufs = [(b"caf\xc3", False), (b"\xa9!", False), (b"", True)]
 
     assert flt.read_all() == "café!"
+
+
+def test_read_all_takes_every_queued_message_in_one_call(monkeypatch):
+    """A thousand chunks (a key's progress dots) are one RPC, not a
+    receive call each: the tool's whole output, its eos included."""
+    lib = _fake_shim(monkeypatch)
+    flt = _fake_filter(lib)
+    lib.recv_bufs = [(b".", False)] * 1000 + [(b"", True)]
+
+    assert flt.read_all(timeout=3.0) == "." * 1000
+    recv = [c for c in lib.calls if c[0] in ("receive", "receive_many")]
+    assert recv == [("receive_many", ["flt-h"], 1, 3000, 0)]
+
+
+def test_read_all_reads_on_until_each_channel_ended(monkeypatch):
+    """A filter on stdout and stderr ends with two eos: the reads go on
+    until both came, however the batches split them."""
+    lib = _fake_shim(monkeypatch)
+    flt = Filter(_fake_job(handle="job-h"), "flt-h", "both", n_channels=2)
+    lib.recv_batches = [[(b"out", False), (b"", True)],
+                        [(b" err", False)],
+                        [(b"", True)]]
+
+    assert flt.read_all() == "out err"
+    assert [c[0] for c in lib.calls if c[0] == "receive_many"] == \
+        ["receive_many"] * 3
+
+
+def test_read_all_raises_when_a_read_brings_nothing_in_time(monkeypatch):
+    from pyte.errors import TimeoutError as TeTimeoutError
+    lib = _fake_shim(monkeypatch)
+    flt = _fake_filter(lib)
+    lib.recv_batches = [[(b"part", False)], []]
+
+    with pytest.raises(TeTimeoutError, match=r"read_all\(out\)"):
+        flt.read_all(timeout=1.0)
 
 
 def test_message_exposes_raw_bytes(monkeypatch):
@@ -779,9 +822,9 @@ def test_run_one_shot_captures_output(monkeypatch):
     lib = _fake_shim(monkeypatch)
     server = types.SimpleNamespace(
         _h="srv-h", name="pco", _handle=lambda: "srv-h")
-    # stdout read_all() drains first, then stderr
-    lib.recv_queue = [(b"out!", False), (b"", True),
-                      (b"err!", False), (b"", True)]
+    # stdout read_all() drains first, then stderr: a batch each
+    lib.recv_batches = [[(b"out!", False), (b"", True)],
+                        [(b"err!", False), (b"", True)]]
 
     result = run(server, "prog", ["arg"], timeout=5.0)
 
@@ -798,7 +841,7 @@ def _run_attach_levels(monkeypatch, **kw):
     lib = _fake_shim(monkeypatch)
     server = types.SimpleNamespace(
         _h="srv-h", name="pco", _handle=lambda: "srv-h")
-    lib.recv_queue = [(b"", True), (b"", True)]
+    lib.recv_bufs = [(b"", True)]
     run(server, "prog", **kw)
     return lib, [(c[3], c[4]) for c in lib.calls
                  if c[0] == "attach_filter"]
@@ -832,7 +875,7 @@ def test_run_one_shot_reports_failure_status(monkeypatch):
     lib.wait_result = (FakeLib.PYTE_JOB_EXITED, 3)
     server = types.SimpleNamespace(
         _h="srv-h", name="pco", _handle=lambda: "srv-h")
-    lib.recv_queue = [(b"", True), (b"", True)]
+    lib.recv_bufs = [(b"", True)]
 
     result = run(server, "prog")
 

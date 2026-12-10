@@ -303,6 +303,12 @@ class Filter:
         ``dropped`` field of the returned messages is always 0 (the
         bulk shim call does not carry per-message drop counts).
         """
+        return self._receive_many(count, timeout)[0]
+
+    def _receive_many(self, count: int, timeout: float | None,
+                      ) -> tuple[list[JobMessage], int]:
+        """:meth:`read_many`, and how many eos messages the call
+        consumed."""
         h = self._handle()
         ffi, lib = _shim()
         flts = ffi.new("tapi_job_channel_t *[]", [h])
@@ -315,28 +321,44 @@ class Filter:
               f"filter.read_many({self.name})")
         try:
             out = []
+            ends = 0
             for i in range(n[0]):
                 if eos[0][i]:
+                    ends += 1
                     continue
                 raw = bytes(ffi.buffer(datas[0][i], lens[0][i]))
                 out.append(JobMessage(raw=raw, eos=False, dropped=0,
                                       filter=self))
-            return out
+            return out, ends
         finally:
             lib.pyte_job_receive_many_free(datas[0], lens[0], eos[0], n[0])
 
     def read_all(self, timeout: float | None = DEFAULT_TIMEOUT) -> str:
         """Concatenate all message data until end-of-stream.
 
-        Joins the raw bytes of every message and decodes ONCE, so a
-        multibyte UTF-8 character split across message boundaries
-        (arbitrary agent pipe-read chunks) decodes correctly — unlike
-        joining per-message ``data``.  Calls :meth:`messages`
-        internally; :exc:`pyte.errors.TimeoutError` propagates if a
-        receive times out mid-stream.
+        Reads in bulk: each tapi_job_receive_many() call takes every
+        message queued by then, so a tool that printed a thousand
+        chunks (a key's progress dots) costs one RPC, not a thousand
+        receive calls, each a line in the log.  The calls go on until
+        every attached channel has sent its eos; ``timeout`` bounds the
+        wait for each of them, and :exc:`pyte.errors.TimeoutError` is
+        raised when one brings nothing in time (what came before it is
+        not replayed).  Joins the raw bytes of every message and
+        decodes ONCE, so a multibyte UTF-8 character split across
+        message boundaries (arbitrary agent pipe-read chunks) decodes
+        correctly — unlike joining per-message ``data``.
         """
-        raw = b"".join(m.raw for m in self.messages(timeout=timeout))
-        return raw.decode("utf-8", errors="replace")
+        raw: list[bytes] = []
+        eos_seen = 0
+        while eos_seen < self._n_channels:
+            msgs, ends = self._receive_many(0, timeout)
+            if not msgs and not ends:
+                lib = _shim_lib()
+                raise TeTimeoutError(lib.PYTE_ETIMEDOUT,
+                                     f"filter.read_all({self.name})")
+            raw.extend(m.raw for m in msgs)
+            eos_seen += ends
+        return b"".join(raw).decode("utf-8", errors="replace")
 
     def __repr__(self) -> str:
         return f"<Filter {self.name} of {self._job.program}>"
