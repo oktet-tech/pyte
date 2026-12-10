@@ -392,29 +392,34 @@ class RpcServer:
         return IoMux.create(self, kind)
 
     def job(self, program: str, args: list[str] | None = None,
-            env: dict[str, str] | None = None, stdin: bool = False):
+            env: dict[str, str] | None = None, stdin: bool = False,
+            quiet: bool = False):
         """Create a tapi_job running `program` on this RPC server.
 
         stdin=True allocates the input channel at creation (it must
-        exist before start(); see Job.stdin).
+        exist before start(); see Job.stdin).  quiet=True makes a
+        quiet job: its command line said once, its RPCs not logged, a
+        call that fails said in a warning (see Job.create).
         """
         from pyte.job import Job
-        return Job.create(self, program, args or [], env, stdin=stdin)
+        return Job.create(self, program, args or [], env, stdin=stdin,
+                          quiet=quiet)
 
     def run(self, program: str, args: list[str] | None = None,
             env: dict[str, str] | None = None,
             timeout: float | None = 10.0,
-            log_level: str | None = "RING"):
+            log_level: str | None = "RING", quiet: bool = False):
         """Run program to completion and capture its output.
 
         The subprocess.run() of tapi_job; returns a
         :class:`pyte.job.CompletedJob` (status + stdout + stderr, both
         streams also logged at *log_level*; None logs nothing
         agent-side).  The default timeout is pyte.job.DEFAULT_TIMEOUT.
+        *quiet* as for :meth:`job`.
         """
         from pyte.job import run
         return run(self, program, args, env, timeout=timeout,
-                   log_level=log_level)
+                   log_level=log_level, quiet=quiet)
 
     def open(self, path: str, mode: str = "r"):
         from pyte.rpc.files import open_file

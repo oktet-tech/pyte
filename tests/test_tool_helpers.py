@@ -344,6 +344,23 @@ def test_launch_creates_sets_up_starts():
     assert job.events == [("setup",), ("start",)]
 
 
+def test_launch_quiet_makes_a_quiet_job():
+    """The shared bring-up passes quiet on to the job (its command line
+    said once, its RPCs not logged, a failing call said); a wrapper that
+    does not ask keeps the job as it was."""
+    class QuietPco(FakePco):
+        def job(self, program, args=None, quiet=False):
+            self.created = (program, args, quiet)
+            return self._job
+
+    pco = QuietPco(FakeJob())
+    _tool.launch(pco, "openssl", ["s_client"], quiet=True)
+    assert pco.created == ("openssl", ["s_client"], True)
+    pco = FakePco(FakeJob())
+    _tool.launch(pco, "fio", [])
+    assert pco.created == ("fio", [])
+
+
 def test_launch_destroys_on_setup_failure():
     job = FakeJob()
 

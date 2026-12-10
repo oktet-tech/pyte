@@ -1027,3 +1027,176 @@ def test_destroyed_job_guard_is_a_closed_resource_error():
     job._h = None
     with pytest.raises(ClosedResourceError, match="already destroyed"):
         job._handle()
+
+
+# ---------------------------------------------------------------------------
+# Quiet jobs: one line for the command, no RPC lines, a failure said
+# ---------------------------------------------------------------------------
+
+def _quiet_server(lib):
+    """A real RpcServer over the fake shim, its silent_pass recorded."""
+    from pyte.rpc.server import RpcServer
+
+    def set_silent_pass(h, on):
+        lib.calls.append(("set_silent_pass", on))
+        lib.rpc_silent_pass = on
+    lib.pyte_rpc_set_silent_pass = set_silent_pass
+    return RpcServer("srv-h", "Agt_A", "pco")
+
+
+def _said(monkeypatch):
+    from pyte import log
+    said = []
+    monkeypatch.setattr(log, "ring", lambda text, user="Self":
+                        said.append(text))
+    return said
+
+
+def test_a_quiet_job_is_made_under_silent_pass_and_said_in_one_line(
+        monkeypatch):
+    """The job is created while the server's silent_pass is set, which
+    TE bakes into the job (and so into its channels and filters): TE
+    logs none of its RPCs (a failing one pyte says, see below).  What
+    runs is said once, in plain words, with the arguments quoted as a
+    shell would need."""
+    lib = _fake_shim(monkeypatch)
+    server = _quiet_server(lib)
+    said = _said(monkeypatch)
+
+    job = Job.create(server, "openssl", ["req", "-subj", "/CN=a b"],
+                     quiet=True)
+
+    assert said == ["Running on Agt_A: openssl req -subj '/CN=a b'"]
+    names = [c[0] for c in lib.calls]
+    assert names == ["set_silent_pass", "factory_rpc", "create",
+                     "set_silent_pass"]
+    assert [c[1] for c in lib.calls if c[0] == "set_silent_pass"] == [1, 0]
+    assert job.tracing_enabled() is False
+
+
+def test_a_job_is_not_quiet_by_default(monkeypatch):
+    lib = _fake_shim(monkeypatch)
+    server = _quiet_server(lib)
+    said = _said(monkeypatch)
+
+    job = Job.create(server, "cat", [])
+
+    assert said == []
+    assert "set_silent_pass" not in [c[0] for c in lib.calls]
+    assert job.tracing_enabled() is True
+
+
+def test_run_quiet_makes_a_quiet_job(monkeypatch):
+    lib = _fake_shim(monkeypatch)
+    server = _quiet_server(lib)
+    said = _said(monkeypatch)
+    lib.recv_bufs = [(b"", True)]
+
+    done = server.run("mktemp", ["-d"], quiet=True, log_level=None)
+
+    assert done.ok
+    assert said == ["Running on Agt_A: mktemp -d"]
+    attach = [c for c in lib.calls if c[0] == "attach_filter"]
+    assert [c[4] for c in attach] == [0, 0]     # nothing logged agent-side
+
+
+def _warned(monkeypatch):
+    from pyte import log
+    warned = []
+    monkeypatch.setattr(log, "warn", lambda text, user="Self":
+                        warned.append(text))
+    return warned
+
+
+def _quiet_job(lib, monkeypatch):
+    """A quiet job of a real create() over the fake shim, its said lines
+    swallowed."""
+    _said(monkeypatch)
+    job = Job.create(_quiet_server(lib), "stdbuf",
+                     ["-oL", "openssl", "s_client", "-connect", "h:443"],
+                     stdin=True, quiet=True)
+    lib.calls.clear()
+    return job
+
+
+def test_a_quiet_job_says_a_call_that_failed(monkeypatch):
+    """TE logs a job's call that returns an error only when the
+    transport failed: under silent_pass a failing stop leaves no line.
+    The quiet job says it in a warning naming the call, the job and the
+    agent, then raises -- so a caller that swallows it (a teardown)
+    still leaves it in the log."""
+    from pyte.errors import TeError
+    lib = _fake_shim(monkeypatch)
+    job = _quiet_job(lib, monkeypatch)
+    warned = _warned(monkeypatch)
+    lib.stop_rc = 3
+
+    with pytest.raises(TeError, match=r"job.stop\(stdbuf\)"):
+        job.stop()
+
+    assert warned == ["Stopping stdbuf -oL openssl s_client ... on Agt_A "
+                      "failed: TAPI-EFAIL (0x3)"]
+
+
+def test_a_quiet_job_says_a_write_that_failed_but_not_one_to_a_tool_gone(
+        monkeypatch):
+    """A write to a tool that has ended (EPIPE) is a reading, not a
+    failure: not said.  Any other failed write is."""
+    from pyte.errors import TeError
+    from pyte.job import TE_EPIPE
+    lib = _fake_shim(monkeypatch)
+    job = _quiet_job(lib, monkeypatch)
+    warned = _warned(monkeypatch)
+
+    lib.send_rc = TE_EPIPE
+    with pytest.raises(TeError):
+        job.stdin.send(b"GET /")
+    assert warned == []
+    lib.send_rc = 5
+    with pytest.raises(TeError):
+        job.stdin.send(b"GET /")
+    assert warned == ["Writing to the input of stdbuf -oL openssl s_client "
+                      "... on Agt_A failed: TAPI-EFAIL (0x5)"]
+
+
+def test_a_quiet_job_does_not_say_a_wait_that_timed_out(monkeypatch):
+    from pyte.errors import TimeoutError as TeTimeoutError
+    lib = _fake_shim(monkeypatch)
+    job = _quiet_job(lib, monkeypatch)
+    warned = _warned(monkeypatch)
+    lib.pyte_job_wait = lambda h, ms, otype, oval: lib.PYTE_EINPROGRESS
+
+    with pytest.raises(TeTimeoutError):
+        job.wait(timeout=0)
+    lib.recv_rc = lib.PYTE_ETIMEDOUT
+    flt = job.stdout.attach_filter(name="out")
+    with pytest.raises(TeTimeoutError):
+        flt.read_many(0)
+    assert warned == []
+
+
+def test_a_job_with_tracing_on_leaves_its_failures_to_te(monkeypatch):
+    """TE logs every call of a job whose tracing is on, a failing one
+    included: pyte says nothing more."""
+    from pyte.errors import TeError
+    lib = _fake_shim(monkeypatch)
+    warned = _warned(monkeypatch)
+    job = Job.create(_quiet_server(lib), "cat", [])
+    lib.stop_rc = 3
+
+    with pytest.raises(TeError):
+        job.stop()
+    assert warned == []
+
+
+def test_a_quiet_job_that_cannot_be_made_is_said(monkeypatch):
+    from pyte.errors import TeError
+    lib = _fake_shim(monkeypatch)
+    _said(monkeypatch)
+    warned = _warned(monkeypatch)
+    lib.pyte_job_create = lambda fac, program, argv, envp, out: 7
+
+    with pytest.raises(TeError):
+        Job.create(_quiet_server(lib), "tcpdump", ["-n"], quiet=True)
+    assert warned == ["Making the job of tcpdump on Agt_A failed: "
+                      "job_create(tcpdump): TAPI-EFAIL (0x7)"]

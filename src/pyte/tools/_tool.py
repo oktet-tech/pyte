@@ -124,7 +124,8 @@ def addr_port(v) -> int:
 # ---------------------------------------------------------------------------
 
 
-def launch(pco, program: str, argv: list[str], *, setup=None):
+def launch(pco, program: str, argv: list[str], *, setup=None,
+           quiet: bool = False):
     """Create, set up, and start a tool job; returns ``(job, extras)``.
 
     The hardened bring-up every wrapper hand-rolled a variant of: any
@@ -133,9 +134,12 @@ def launch(pco, program: str, argv: list[str], *, setup=None):
     when a second filter attach failed).  ``setup(job)`` attaches
     filters/wrappers — it runs BEFORE start(), as channels must — and
     whatever it returns (typically the readable filters) comes back as
-    ``extras``.
+    ``extras``.  *quiet* makes a quiet job (:meth:`pyte.job.Job.create`):
+    its command line said once, its RPCs not logged, a call that fails
+    said in a warning.
     """
-    job = pco.job(program, argv)
+    job = pco.job(program, argv, quiet=True) if quiet \
+        else pco.job(program, argv)
     try:
         extras = None if setup is None else setup(job)
         job.start()

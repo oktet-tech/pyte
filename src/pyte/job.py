@@ -3,6 +3,7 @@
 """tapi_job wrapper: jobs, output channels, filters, messages."""
 from __future__ import annotations
 
+import shlex
 import signal
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -22,6 +23,12 @@ if TYPE_CHECKING:
 
 #: Default timeout (seconds) for job waits/receives.
 DEFAULT_TIMEOUT = 10.0
+#: te_errno's code of a write to a closed pipe (TE_EPIPE: TE_MIN_ERRNO,
+#: 1 << 22, + 32 -- stable, the raw logs depend on it): the agent's
+#: answer to a write to a job that has ended.
+TE_EPIPE = (1 << 22) + 32
+#: How many words of its command line name a job in what pyte says.
+_NAME_WORDS = 4
 
 
 def _ms(timeout: float | None) -> int:
@@ -184,8 +191,11 @@ class InputChannel:
         h = self._handle()
         lib = _shim_lib()
         raw = data.encode("utf-8") if isinstance(data, str) else bytes(data)
-        check(lib.pyte_job_send(h, raw, len(raw)),
-              f"job.send({self._job.program})")
+        # A tool that has ended has closed its input: a reading.
+        self._job._check(lib.pyte_job_send(h, raw, len(raw)),
+                         "Writing to the input of",
+                         f"job.send({self._job.program})",
+                         reading=(TE_EPIPE,))
 
     def __repr__(self) -> str:
         return f"<InputChannel stdin of {self._job.program}>"
@@ -222,8 +232,9 @@ class Filter:
         h = self._handle()
         ffi, lib = _shim()
         arr = ffi.new("tapi_job_channel_t *[]", [channel._handle()])
-        check(lib.pyte_job_filter_add(h, arr, 1),
-              f"filter_add_channels({self.name})")
+        self._job._check(lib.pyte_job_filter_add(h, arr, 1),
+                         "Attaching a filter to the output of",
+                         f"filter_add_channels({self.name})")
         self._n_channels += 1
 
     def detach(self, channel: Channel) -> None:
@@ -236,8 +247,9 @@ class Filter:
         h = self._handle()
         ffi, lib = _shim()
         arr = ffi.new("tapi_job_channel_t *[]", [channel._handle()])
-        check(lib.pyte_job_filter_remove(h, arr, 1),
-              f"filter_remove_channels({self.name})")
+        self._job._check(lib.pyte_job_filter_remove(h, arr, 1),
+                         "Detaching a filter from the output of",
+                         f"filter_remove_channels({self.name})")
         self._n_channels -= 1
         if self._n_channels == 0:
             self._h = None      # freed by the TAPI: refuse further use
@@ -316,9 +328,11 @@ class Filter:
         lens = ffi.new("size_t **")
         eos = ffi.new("int **")
         n = ffi.new("unsigned int *")
-        check(lib.pyte_job_receive_many(flts, 1, _ms(timeout), count,
-                                        datas, lens, eos, n),
-              f"filter.read_many({self.name})")
+        self._job._check(lib.pyte_job_receive_many(flts, 1, _ms(timeout),
+                                                   count, datas, lens, eos,
+                                                   n),
+                         "Reading the output of",
+                         f"filter.read_many({self.name})")
         try:
             out = []
             ends = 0
@@ -374,15 +388,18 @@ def _attach_filter(channels: list[Channel], *, name: str | None,
     arr = ffi.new("tapi_job_channel_t *[]", [c._handle() for c in channels])
     out = ffi.new("tapi_job_channel_t **")
     cname = ffi.NULL if name is None else _enc(name)
-    check(lib.pyte_job_attach_filter(arr, len(channels), cname,
-                                     1 if readable else 0,
-                                     _log_level(log_level), out),
-          f"job.attach_filter({name or ''})")
+    job._check(lib.pyte_job_attach_filter(arr, len(channels), cname,
+                                          1 if readable else 0,
+                                          _log_level(log_level), out),
+               "Attaching a filter to the output of",
+               f"job.attach_filter({name or ''})")
     flt = Filter(job, out[0], name or regex or "filter",
                  n_channels=len(channels))
     if regex is not None:
-        check(lib.pyte_job_filter_regexp(flt._handle(), _enc(regex), group),
-              f"job.filter_add_regexp({regex!r})")
+        job._check(lib.pyte_job_filter_regexp(flt._handle(), _enc(regex),
+                                              group),
+                   "Setting a pattern on a filter of",
+                   f"job.filter_add_regexp({regex!r})")
     job._filters.append(flt)
     return flt
 
@@ -410,10 +427,11 @@ def receive_any(filters: list[Filter],
     eos = ffi.new("int *")
     dropped = ffi.new("unsigned int *")
     src = ffi.new("tapi_job_channel_t **")
-    check(lib.pyte_job_receive(arr, len(filters), _ms(timeout),
-                               1 if last else 0, data, dlen, eos, dropped,
-                               src),
-          "job.receive")
+    filters[0]._job._check(
+        lib.pyte_job_receive(arr, len(filters), _ms(timeout),
+                             1 if last else 0, data, dlen, eos, dropped,
+                             src),
+        "Reading the output of", "job.receive")
     try:
         raw = bytes(ffi.buffer(data[0], dlen[0]))
     finally:
@@ -437,7 +455,8 @@ def poll(items: list[Channel | InputChannel | Filter],
     if not items:
         raise ValueError("no channels to poll")
     arr = ffi.new("tapi_job_channel_t *[]", [i._handle() for i in items])
-    check(lib.pyte_job_poll(arr, len(items), _ms(timeout)), "job.poll")
+    items[0]._job._check(lib.pyte_job_poll(arr, len(items), _ms(timeout)),
+                         "Waiting for the channels of", "job.poll")
 
 
 @dataclass(frozen=True)
@@ -456,7 +475,7 @@ class CompletedJob:
 def run(server: RpcServer, program: str, args: list[str] | None = None,
         env: dict[str, str] | None = None,
         timeout: float | None = DEFAULT_TIMEOUT,
-        log_level: str | None = "RING") -> CompletedJob:
+        log_level: str | None = "RING", quiet: bool = False) -> CompletedJob:
     """Run *program* to completion and capture its output.
 
     The ``subprocess.run()`` of tapi_job: create the job, capture
@@ -465,9 +484,11 @@ def run(server: RpcServer, program: str, args: list[str] | None = None,
     start, wait, read the streams and destroy the job.  A non-zero
     exit is a result, not an exception -- check ``.status`` /
     ``.ok`` -- but a job still running when ``timeout`` expires raises
-    :exc:`pyte.errors.TimeoutError`.
+    :exc:`pyte.errors.TimeoutError`.  *quiet* makes a quiet job (see
+    :meth:`Job.create`): its command line said once, its RPCs not
+    logged, a call that fails said in a warning.
     """
-    with Job.create(server, program, args or [], env) as job:
+    with Job.create(server, program, args or [], env, quiet=quiet) as job:
         out = job.stdout.attach_filter(name="stdout", log_level=log_level)
         err = job.stderr.attach_filter(name="stderr", log_level=log_level)
         job.start()
@@ -496,7 +517,8 @@ class Wrapper:
             # The owning job was destroyed; TE freed its wrappers too.
             return
         lib = _shim_lib()
-        check(lib.pyte_job_wrapper_delete(self._h), "job.wrapper_delete")
+        self._job._check(lib.pyte_job_wrapper_delete(self._h),
+                         "Removing a wrapper of", "job.wrapper_delete")
         self._deleted = True
 
     def __repr__(self) -> str:
@@ -520,6 +542,10 @@ class Job:
         self._stderr: Channel | None = None
         self._stdin: InputChannel | None = None
         self._filters: list[Filter] = []
+        #: The agent the job runs on and its command line, as create()
+        #: was given them: how pyte names the job in what it says.
+        self.agent: str | None = None
+        self.cmdline: str = program
         #: Mirrors tapi_job_t's own silent_pass flag (inverted: True
         #: means tracing is ON). A Job is never aliased -- create() is
         #: the only constructor and always mints a fresh C handle for
@@ -542,10 +568,41 @@ class Job:
                 f"job {self.program!r} is already destroyed")
         return self._h
 
+    def _check(self, rc: int, doing: str, where: str,
+               reading: tuple[int, ...] = ()) -> None:
+        """check() a call made on this job (or its channels and
+        filters), said first when the job is quiet and the call failed.
+
+        TE logs a job's RPC that returns an error only when the
+        transport itself failed (the err_log of TAPI_RPC_LOG, rpc_job.c):
+        under silent_pass any other failure leaves no line.  A quiet job
+        says it here, in a warning naming the call, the job and the
+        agent, before raising -- so a caller that swallows the error, a
+        teardown that must go on, still has it in the log.  A timeout is
+        a reading, not a failure, and so are the codes in *reading* (a
+        write to a tool that has ended): neither is said.
+        """
+        if rc != 0 and not self._tracing:
+            lib = _shim_lib()
+            code = lib.pyte_rc_error(rc)
+            if code != lib.pyte_rc_error(lib.PYTE_ETIMEDOUT) \
+                    and code not in reading:
+                from pyte import log
+                from pyte.errors import TeError
+                log.warn(f"{doing} {self._name()} on "
+                         f"{self.agent or 'its agent'} failed: {TeError(rc)}")
+        check(rc, where)
+
+    def _name(self) -> str:
+        """The job in a few words: its command line's first ones."""
+        words = self.cmdline.split()
+        tail = " ..." if len(words) > _NAME_WORDS else ""
+        return " ".join(words[:_NAME_WORDS]) + tail
+
     @classmethod
     def create(cls, server: RpcServer, program: str, args: list[str],
                env: dict[str, str] | None = None,
-               stdin: bool = False) -> Job:
+               stdin: bool = False, quiet: bool = False) -> Job:
         """Create (but do not start) a job running program on server.
 
         args are the program arguments (argv[0] = program is added
@@ -556,10 +613,37 @@ class Job:
         start(), so requesting it at creation removes the ordering
         footgun.
 
+        quiet=True makes a quiet job.  It is created inside the
+        server's :meth:`~pyte.rpc.server.RpcServer.silent_pass`, which
+        TE bakes into the job and from it into its channels and
+        filters: none of the job's RPCs (create, channels, filters,
+        start, send, receive, wait, stop, destroy) is logged by TE --
+        which logs one that returns an error only when the transport
+        failed.  pyte says a call that failed instead, in a warning
+        (see ``_check``; a timeout, and a write to a tool that has
+        ended, are readings and are not said).  What runs is said once,
+        in plain words: ``Running on <agent>: <command line>`` (the
+        arguments quoted as a shell needs them).  A tool run then costs
+        the log that line and what the caller logs of its output.
+
         The argv/env cffi arrays are built before the factory is
         created so that a Python-side exception (e.g. encoding error)
         cannot leak an allocated factory handle.
         """
+        if quiet:
+            from pyte import log
+            from pyte.errors import TeError
+            log.ring(f"Running on {server.ta}: "
+                     f"{shlex.join([program, *args])}")
+            try:
+                with server.silent_pass():
+                    job = cls.create(server, program, args, env, stdin=stdin)
+            except TeError as err:
+                # Under silent_pass TE logs no failing job_create.
+                log.warn(f"Making the job of {program} on {server.ta} "
+                         f"failed: {err}")
+                raise
+            return job
         ffi, lib = _shim()
         # Build argv/env arrays first; a Python error here leaks nothing.
         # Keep the cdata strings alive in locals across the call.
@@ -583,6 +667,8 @@ class Job:
             lib.pyte_job_factory_destroy(fac[0])
             check(rc, f"job_create({program})")
         job = cls(fac[0], out[0], program)
+        job.agent = getattr(server, "ta", None)
+        job.cmdline = shlex.join([program, *args])
         job._tracing = not ambient_silent_pass
         if stdin:
             try:
@@ -604,8 +690,9 @@ class Job:
             ffi, lib = _shim()
             o = ffi.new("tapi_job_channel_t **")
             e = ffi.new("tapi_job_channel_t **")
-            check(lib.pyte_job_out_channels(h, o, e),
-                  f"job.alloc_output_channels({self.program})")
+            self._check(lib.pyte_job_out_channels(h, o, e),
+                        "Setting up the output of",
+                        f"job.alloc_output_channels({self.program})")
             self._stdout = Channel(self, o[0], "stdout")
             self._stderr = Channel(self, e[0], "stderr")
 
@@ -644,8 +731,9 @@ class Job:
             h = self._handle()
             ffi, lib = _shim()
             i = ffi.new("tapi_job_channel_t **")
-            check(lib.pyte_job_in_channel(h, i),
-                  f"job.alloc_input_channels({self.program})")
+            self._check(lib.pyte_job_in_channel(h, i),
+                        "Setting up the input of",
+                        f"job.alloc_input_channels({self.program})")
             self._stdin = InputChannel(self, i[0])
         return self._stdin
 
@@ -675,7 +763,8 @@ class Job:
         """Actually run the job."""
         h = self._handle()
         lib = _shim_lib()
-        check(lib.pyte_job_start(h), f"job.start({self.program})")
+        self._check(lib.pyte_job_start(h), "Starting",
+                    f"job.start({self.program})")
         self._started = True
 
     def run(self, timeout: float | None = DEFAULT_TIMEOUT) -> JobStatus:
@@ -703,7 +792,7 @@ class Job:
                         lib.pyte_rc_error(lib.PYTE_EINPROGRESS)):
             raise TeTimeoutError(rc, f"job.wait({self.program}): "
                                      "still running")
-        check(rc, f"job.wait({self.program})")
+        self._check(rc, "Waiting for", f"job.wait({self.program})")
         kind = {lib.PYTE_JOB_EXITED: StatusKind.EXITED,
                 lib.PYTE_JOB_SIGNALED: StatusKind.SIGNALED}.get(
                     otype[0], StatusKind.UNKNOWN)
@@ -714,8 +803,8 @@ class Job:
         """Terminate gracefully; SIGKILL after timeout expires."""
         h = self._handle()
         lib = _shim_lib()
-        check(lib.pyte_job_stop(h, _signo(signal), _ms(timeout)),
-              f"job.stop({self.program})")
+        self._check(lib.pyte_job_stop(h, _signo(signal), _ms(timeout)),
+                    "Stopping", f"job.stop({self.program})")
 
     def restart(self, timeout: float = DEFAULT_TIMEOUT,
                 signal: int | signal.Signals = signal.SIGTERM) -> None:
@@ -759,9 +848,9 @@ class Job:
                      for a in [tool, *(args or [])]]
         argv = ffi.new("const char *[]", [*argv_strs, ffi.NULL])
         out = ffi.new("tapi_job_wrapper_t **")
-        check(lib.pyte_job_wrapper_add(self._handle(), _enc(tool), argv,
-                                       prio, out),
-              f"job.wrap({tool})")
+        self._check(lib.pyte_job_wrapper_add(self._handle(), _enc(tool), argv,
+                                             prio, out),
+                    "Adding a wrapper to", f"job.wrap({tool})")
         return Wrapper(self, out[0])
 
     def tracing(self, enable: bool) -> None:
@@ -809,8 +898,8 @@ class Job:
         """Send a signal to the job."""
         h = self._handle()
         lib = _shim_lib()
-        check(lib.pyte_job_kill(h, _signo(signal)),
-              f"job.kill({self.program}, {signal})")
+        self._check(lib.pyte_job_kill(h, _signo(signal)), "Signalling",
+                    f"job.kill({self.program}, {signal})")
 
     def destroy(self, timeout: float = DEFAULT_TIMEOUT) -> None:
         """Destroy the job (terminating it if needed) and its factory.
@@ -841,8 +930,9 @@ class Job:
         def _destroy_job_once() -> None:
             if self._h is None:
                 return
-            check(lib.pyte_job_destroy(self._h, _ms(timeout)),
-                  f"job.destroy({self.program})")
+            self._check(lib.pyte_job_destroy(self._h, _ms(timeout)),
+                        "Destroying the job of",
+                        f"job.destroy({self.program})")
             # Success only: tapi_job.c frees the job together with its
             # channels and filters here; a failure returns before
             # freeing anything, so invalidating earlier would hand a

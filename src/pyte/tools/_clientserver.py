@@ -34,7 +34,8 @@ class Endpoint:
 @contextmanager
 def serve(pco: RpcServer, program: str, argv: list[str], *,
           host: str, port: int | None, ready_delay: float = 1.0,
-          term: int | _signal.Signals = _signal.SIGINT):
+          term: int | _signal.Signals = _signal.SIGINT,
+          quiet: bool = False):
     """Run a server job for the duration of the ``with`` block.
 
     Starts ``pco.job(program, argv)``, logs its stderr, waits
@@ -43,9 +44,11 @@ def serve(pco: RpcServer, program: str, argv: list[str], *,
     :class:`Endpoint`. On exit the job is stopped (``term`` signal, via
     ``job.stop``) and destroyed — even if the block raises. If the server
     fails to start, or the readiness delay fails, the job is destroyed
-    before the exception propagates.
+    before the exception propagates.  *quiet* runs the server as a
+    quiet job (:meth:`pyte.job.Job.create`).
     """
-    job = pco.job(program, argv)
+    job = pco.job(program, argv, quiet=True) if quiet \
+        else pco.job(program, argv)
     try:
         job.stderr.log(level="WARN")
         job.start()

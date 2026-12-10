@@ -583,10 +583,10 @@ def test_server_run_passes_log_level_through(monkeypatch):
     seen = {}
     monkeypatch.setattr(
         pyte.job, "run",
-        lambda srv, prog, args, env, timeout, log_level: seen.update(
-            level=log_level))
+        lambda srv, prog, args, env, timeout, log_level, quiet: seen.update(
+            level=log_level, quiet=quiet))
     srv = RpcServer.__new__(RpcServer)
     srv.run("prog", log_level=None)
-    assert seen == {"level": None}
-    srv.run("prog")
-    assert seen == {"level": "RING"}
+    assert seen == {"level": None, "quiet": False}
+    srv.run("prog", quiet=True)
+    assert seen == {"level": "RING", "quiet": True}

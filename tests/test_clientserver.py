@@ -146,3 +146,20 @@ def test_readiness_delay_failure_destroys_the_server_job():
         with serve(pco, "srv", [], host="h", port=1, ready_delay=1.0):
             pass
     assert "destroy" in job.events
+
+
+def test_serve_is_not_quiet_unless_asked():
+    class QuietPco(FakePco):
+        def job(self, program, args=None, quiet=False):
+            self.created = (program, args, quiet)
+            return self._job
+
+    pco = FakePco(FakeJob())
+    with serve(pco, "iperf3", ["-s"], host="h", port=1, ready_delay=0):
+        pass
+    assert pco.created == ("iperf3", ["-s"])
+    pco = QuietPco(FakeJob())
+    with serve(pco, "iperf3", ["-s"], host="h", port=1, ready_delay=0,
+               quiet=True):
+        pass
+    assert pco.created == ("iperf3", ["-s"], True)
