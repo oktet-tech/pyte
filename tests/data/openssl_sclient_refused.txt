@@ -1,0 +1,4 @@
+--- stderr ---
+C03C6BB80CE40000:error:8000006F:system library:BIO_connect:Connection refused:../crypto/bio/bio_sock2.c:178:calling connect()
+C03C6BB80CE40000:error:10000067:BIO routines:BIO_connect:connect error:../crypto/bio/bio_sock2.c:180:
+connect:errno=111

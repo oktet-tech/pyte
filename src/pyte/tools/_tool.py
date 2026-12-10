@@ -16,7 +16,7 @@ lifecycle.
 from __future__ import annotations
 
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 from pyte._cleanup import cleanup_all
 from pyte.errors import TimeoutError as TeTimeoutError
@@ -377,10 +377,8 @@ class ToolHandle:
             return
         from pyte.errors import TeError
         if not self._stopped:
-            try:
+            with suppress(TeError):
                 self._stop_for_close()
-            except TeError:
-                pass
             self._stopped = True
         cleanup_all(self._destroy_job_once, self._after_close_once)
         self._closed = True

@@ -208,6 +208,16 @@ class HttpError(ToolError):
         self.response = response
 
 
+class OpensslError(ToolError):
+    """pyte.tools.openssl: the openssl tool failed (a refused TLS
+    session is a result, not this error).  ``stderr_tail`` holds the
+    last lines the tool wrote to stderr when they are known (a server
+    that ended before it was ready); empty otherwise.
+    """
+
+    stderr_tail: str = ""
+
+
 class RcfError(TeError):
     """RCF request failed."""
 

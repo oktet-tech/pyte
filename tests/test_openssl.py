@@ -1,0 +1,798 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Konstantin Ushakov
+"""pyte.tools.openssl unit tests (offline: argv build, output parse)."""
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from pyte.errors import OpensslError
+from pyte.errors import TimeoutError as TeTimeoutError
+from pyte.job import JobStatus, StatusKind
+from pyte.testing import fake_shim  # noqa: F401
+from pyte.tools import openssl
+from pyte.tools._tlsresult import ClientResult
+from pyte.tools.openssl import ClientOpts, ServerOpts
+
+DATA = Path(__file__).parent / "data"
+
+
+def _fixture(name: str) -> str:
+    return (DATA / name).read_text()
+
+
+def test_client_argv_default():
+    assert ClientOpts(host="192.0.2.1").argv() == [
+        "s_client", "-connect", "192.0.2.1:443", "-noservername"]
+
+
+def test_client_argv_full():
+    argv = ClientOpts(host="192.0.2.1", port=8443, bind="192.0.2.9",
+                      servername="a.example", alpn=("h2", "http/1.1"),
+                      version="1.2", ciphers="ECDHE-RSA-AES128-SHA",
+                      groups="P-384", sigalgs="rsa_pss_rsae_sha256",
+                      seclevel=0).argv()
+    assert argv == ["s_client", "-connect", "192.0.2.1:8443",
+                    "-bind", "192.0.2.9", "-servername", "a.example",
+                    "-alpn", "h2,http/1.1", "-tls1_2",
+                    "-cipher", "ECDHE-RSA-AES128-SHA:@SECLEVEL=0",
+                    "-groups", "P-384", "-sigalgs", "rsa_pss_rsae_sha256"]
+
+
+def test_client_argv_seclevel_alone():
+    assert ClientOpts(host="h", version="1.0", seclevel=0).argv()[-3:] == [
+        "-tls1", "-cipher", "DEFAULT:@SECLEVEL=0"]
+
+
+def test_client_argv_ciphersuites():
+    argv = ClientOpts(host="h", ciphersuites="TLS_AES_128_GCM_SHA256").argv()
+    assert argv[-2:] == ["-ciphersuites", "TLS_AES_128_GCM_SHA256"]
+
+
+def test_client_argv_own_certificate():
+    argv = ClientOpts(host="h", cert="/t/c.crt", key="/t/c.key",
+                      version="1.3").argv()
+    assert argv[-5:] == ["-cert", "/t/c.crt", "-key", "/t/c.key", "-tls1_3"]
+
+
+@pytest.mark.parametrize("half", [{"cert": "/t/c.crt"}, {"key": "/t/c.key"}])
+def test_client_argv_rejects_a_certificate_without_its_key(half):
+    with pytest.raises(ValueError, match="together"):
+        ClientOpts(host="h", **half).argv()
+
+
+def test_client_argv_rejects_unknown_version():
+    with pytest.raises(ValueError, match="version"):
+        ClientOpts(host="h", version="1.4").argv()
+
+
+def test_server_argv():
+    assert ServerOpts(host="0.0.0.0", cert="/t/c.pem", key="/t/k.pem",
+                      max_version="1.2", groups="P-384").argv() == [
+        "s_server", "-accept", "0.0.0.0:443", "-cert", "/t/c.pem",
+        "-key", "/t/k.pem", "-www", "-no_tls1_3", "-groups", "P-384"]
+
+
+def test_server_argv_demands_a_client_certificate():
+    argv = ServerOpts(host="h", cert="c", key="k", client_ca="/t/c.crt",
+                      version="1.3").argv()
+    assert argv[argv.index("-www") + 1:] == [
+        "-Verify", "1", "-CAfile", "/t/c.crt", "-tls1_3"]
+
+
+def test_server_argv_rejects_unknown_max_version():
+    with pytest.raises(ValueError, match="max_version"):
+        ServerOpts(host="h", cert="c", key="k", max_version="1.1").argv()
+
+
+@pytest.mark.parametrize(("key_type", "newkey"), [
+    ("ecdsa-p256", ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256"]),
+    ("ecdsa-p384", ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-384"]),
+    ("rsa2048", ["-newkey", "rsa:2048"]),
+    ("rsa4096", ["-newkey", "rsa:4096"]),
+    ("rsa-pss", ["-newkey", "rsa-pss", "-pkeyopt", "rsa_keygen_bits:2048"]),
+    ("ed25519", ["-newkey", "ed25519"])])
+def test_selfsigned_argv(key_type, newkey):
+    argv = openssl._selfsigned_argv("/t", key_type, "a.example")
+    # -quiet: no progress dots of the key's generation (a thousand
+    # lines of the log for an RSA key, host test).
+    assert argv[:3] == ["req", "-quiet", "-x509"]
+    assert argv[3:3 + len(newkey)] == newkey
+    assert argv[-9:] == ["-subj", "/CN=a.example", "-days", "2", "-nodes",
+                         "-keyout", f"/t/{key_type}.key",
+                         "-out", f"/t/{key_type}.crt"]
+
+
+def test_selfsigned_argv_names_the_files():
+    argv = openssl._selfsigned_argv("/t", "rsa2048", "a.example", "client")
+    assert argv[-4:] == ["-keyout", "/t/client.key", "-out", "/t/client.crt"]
+
+
+def test_selfsigned_argv_rejects_unknown_key_type():
+    with pytest.raises(ValueError, match="key type"):
+        openssl._selfsigned_argv("/t", "dsa", "a.example")
+
+
+def test_parse_tls13_fixture():
+    res = openssl._parse(_fixture("openssl_sclient_tls13.txt"), rc=0)
+    assert res.completed and res.version == "TLSv1.3"
+    assert res.cipher == "TLS_AES_256_GCM_SHA384"  # the fixture's own
+    assert res.peer_cert[:1] == b"\x30" and res.response.startswith(b"HTTP/1.0 200")
+
+
+def test_parse_tls12_fixture():
+    res = openssl._parse(_fixture("openssl_sclient_tls12.txt"), rc=0)
+    assert res.completed and res.version == "TLSv1.2"
+    assert res.cipher == "ECDHE-ECDSA-AES256-GCM-SHA384"
+
+
+def test_parse_response_is_the_page_only():
+    res = openssl._parse(_fixture("openssl_sclient_tls12.txt"), rc=0)
+    assert res.response.rstrip().endswith(b"</HTML>")
+
+
+def test_parse_tls13_response_is_the_servers_bytes_only():
+    res = openssl._parse(_fixture("openssl_sclient_tls13.txt"), rc=0)
+    assert res.response.startswith(b"HTTP/1.0 200")
+    assert res.response.rstrip().endswith(b"</HTML>")
+    assert b"Post-Handshake" not in res.response
+    assert b"read R BLOCK" not in res.response
+    assert b"closed" not in res.response.rsplit(b"</HTML>", 1)[1]
+
+
+def test_parse_keeps_body_lines_that_only_start_like_chatter():
+    text = ("New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384\n---\n"
+            "HTTP/1.0 200 ok\n\na\nclosed connection\n"
+            "read R BLOCK x\nb\n"
+            "read R BLOCK\nclosed\n"
+            "--- stderr ---\n")
+    res = openssl._parse(text, rc=0)
+    assert res.response == (b"HTTP/1.0 200 ok\n\na\nclosed connection\n"
+                            b"read R BLOCK x\nb\n")
+
+
+def test_wait_failed_handshake_is_a_result():
+    res = openssl._parse(_fixture("openssl_sclient_refused.txt"), rc=1)
+    assert not res.completed and res.peer_cert is None and res.rc == 1
+    assert res.stderr_tail
+
+
+def test_parse_tolerates_missing_fields():
+    res = openssl._parse("garbage\nmore garbage\n", rc=0)
+    assert res == ClientResult(completed=False, peer_cert=None, version=None,
+                               cipher=None, response=b"", rc=0,
+                               stderr_tail="")
+
+
+# -- handle and run() -------------------------------------------------------
+
+class _Filter:
+    def __init__(self, text=""):
+        self.text = text
+
+    def read_all(self, timeout=None):
+        return self.text
+
+
+class _Stdin:
+    def __init__(self, events=None):
+        self.sent = []
+        self.closed = False
+        self.events = [] if events is None else events
+
+    def send(self, data):
+        self.sent.append(data)
+        self.events.append(("send", data))
+
+    def close(self):
+        self.closed = True
+        self.events.append(("close",))
+
+
+class _Message:
+    def __init__(self, eos):
+        self.eos = eos
+
+
+class _Ready:
+    """A filter of a line the tool prints: the one once its handshake
+    is over (``job.ready``), or the end of the server's answer
+    (``job.answered``).  It passes the line (``"over"``), the output
+    ends first (``"ended"``), or nothing comes in time (``"never"``)."""
+
+    def __init__(self, job, regex, name):
+        self.job, self.regex, self.name = job, regex, name
+
+    def receive(self, timeout=None):
+        answer = self.name.endswith("_answered")
+        mode = self.job.answered if answer else self.job.ready
+        self.job.events.append(("answered" if answer else "ready", timeout))
+        if mode == "never":
+            raise TeTimeoutError(1, "nothing came")
+        return _Message(eos=mode == "ended")
+
+
+class _Job:
+    def __init__(self, status=None, text="", ready="over", answered="over"):
+        self.status = status or JobStatus(StatusKind.EXITED, 0)
+        self.events = []
+        self.ready = ready
+        self.answered = answered
+        self.waits = []
+        self.stdin = _Stdin(self.events)
+        self.stdout = _Chan(text, self)
+        self.stderr = _Chan("")
+        self.started = False
+        self.destroyed = False
+
+    def start(self):
+        self.started = True
+
+    def wait(self, timeout=None):
+        self.waits.append(timeout)
+        self.events.append(("wait", timeout))
+        return self.status
+
+    def stop(self, timeout=10.0, signal="SIGTERM"):
+        pass
+
+    def destroy(self, timeout=10.0):
+        self.destroyed = True
+
+
+class _Chan(_Filter):
+    def __init__(self, text="", job=None):
+        super().__init__(text)
+        self.job = job
+        self.ready = []
+
+    def attach_filter(self, name=None, readable=False, regex=None, **kw):
+        if regex is None:
+            return _Filter(self.text)
+        self.ready.append(_Ready(self.job, regex, name))
+        return self.ready[-1]
+
+
+def _no_waits(events):
+    return [e for e in events if e[0] != "wait"]
+
+
+class _Pco:
+    def __init__(self, job):
+        self.the_job = job
+        self.calls = []
+
+    def job(self, program, args=None, env=None, quiet=False):
+        self.calls.append((program, args, quiet))
+        return self.the_job
+
+
+def test_run_sends_the_request_and_waits(fake_shim):  # noqa: F811
+    job = _Job(text=_fixture("openssl_sclient_tls13.txt").split(
+        "--- stderr ---")[0])
+    pco = _Pco(job)
+    with openssl.run(pco, ClientOpts(host="h", port=4433)) as c:
+        res = c.wait()
+    # A quiet job of its own, no shell around it, its stdout
+    # line-buffered: its own lines are never split by the server's
+    # bytes, which it writes unbuffered.
+    assert pco.calls == [("stdbuf", ["-oL", "openssl",
+                                     *ClientOpts(host="h", port=4433).argv()],
+                          True)]
+    assert job.started and job.destroyed
+    assert job.stdin.sent == [b"GET / HTTP/1.0\r\n\r\n"]
+    assert res.completed and res.rc == 0 and res.version == "TLSv1.3"
+
+
+def test_run_refused_exit_is_a_result(fake_shim):  # noqa: F811
+    job = _Job(JobStatus(StatusKind.EXITED, 1))
+    job.stderr = _Chan("connect:errno=111\n")
+    with openssl.run(_Pco(job), ClientOpts(host="h")) as c:
+        res = c.wait()
+    assert not res.completed and res.rc == 1
+    assert res.stderr_tail == "connect:errno=111"
+
+
+def test_run_client_killed_by_a_signal_gives_its_number(fake_shim):  # noqa: F811
+    """No shell maps the status: a client a signal killed (not our own
+    stop at the time limit) reads 128 and the signal's number."""
+    job = _Job(JobStatus(StatusKind.SIGNALED, 9))
+    with openssl.run(_Pco(job), ClientOpts(host="h")) as c:
+        assert c.wait().rc == 137
+    said = " ".join(fake_shim.texts(fake_shim.TE_LL_RING))
+    assert "openssl s_client was killed by signal 9" in said
+
+
+def test_run_says_a_status_that_is_not_zero(fake_shim):  # noqa: F811
+    job = _Job(JobStatus(StatusKind.EXITED, 1))
+    with openssl.run(_Pco(job), ClientOpts(host="h")) as c:
+        c.wait()
+    said = fake_shim.texts(fake_shim.TE_LL_RING)
+    assert "openssl s_client exited with status 1" in said
+    job = _Job()
+    fake_shim.logs.clear()
+    with openssl.run(_Pco(job), ClientOpts(host="h")) as c:
+        c.wait()
+    assert not [t for t in fake_shim.texts(fake_shim.TE_LL_RING)
+                if "exited" in t]
+
+
+_END = r"^</pre></BODY></HTML>"
+
+
+def test_run_ends_the_session_once_the_answer_is_in(fake_shim):  # noqa: F811
+    """A far end that keeps the session open after its answer (an
+    inspecting box) no longer holds the client to its time limit: once
+    the answer's end is in the output, the client's input is closed and
+    it ends the session itself."""
+    job = _Job(text=_fixture("openssl_sclient_tls13.txt").split(
+        "--- stderr ---")[0])
+    opts = ClientOpts(host="h", end=_END)
+    with openssl.run(_Pco(job), opts) as c:
+        res = c.wait()
+    assert job.events[:4] == [("send", b"GET / HTTP/1.0\r\n\r\n"),
+                              ("answered", 15.0), ("close",),
+                              ("wait", pytest.approx(15.0, abs=1.0))]
+    assert job.stdout.ready[0].regex == _END and job.stdin.closed
+    assert res.completed and res.rc == 0
+
+
+@pytest.mark.parametrize("answered", ["never", "ended"])
+def test_run_with_no_answer_end_keeps_the_input_open(answered,
+                                                     fake_shim):  # noqa: F811
+    """No end of an answer in the time limit (the job is then stopped
+    as before), or an output that ended first: the input stays."""
+    job = _Job(JobStatus(StatusKind.EXITED, 1), answered=answered)
+    with openssl.run(_Pco(job), ClientOpts(host="h", end=_END)) as c:
+        c.wait()
+    assert not job.stdin.closed
+
+
+def test_run_without_an_answer_end_attaches_no_filter_for_it(
+        fake_shim):  # noqa: F811
+    job = _Job()
+    with openssl.run(_Pco(job), ClientOpts(host="h")) as c:
+        c.wait()
+    assert job.stdout.ready == [] and not job.stdin.closed
+
+
+class _RunResult:
+    def __init__(self, ok, stderr="", stdout=""):
+        self.ok = ok
+        self.status = JobStatus(StatusKind.EXITED, 0 if ok else 1)
+        self.stderr = stderr
+        self.stdout = stdout
+
+
+def test_selfsigned_returns_the_paths(monkeypatch, fake_shim):  # noqa: F811
+    """A quiet job: its command line said once, nothing logged of its
+    RPCs or, while it succeeds, of its output."""
+    seen = []
+    monkeypatch.setattr("pyte.job.run", lambda pco, prog, argv, **kw: (
+        seen.append((prog, argv, kw)) or _RunResult(True, "-----\n")))
+    assert openssl.selfsigned(object(), "/t", "ed25519", "a.example") == (
+        "/t/ed25519.crt", "/t/ed25519.key")
+    assert seen[0][0] == "openssl"
+    assert seen[0][2] == {"quiet": True, "log_level": None}
+    assert fake_shim.texts(fake_shim.TE_LL_RING) == []
+
+
+def test_selfsigned_returns_the_named_paths(monkeypatch, fake_shim):  # noqa: F811
+    monkeypatch.setattr("pyte.job.run",
+                        lambda pco, prog, argv, **kw: _RunResult(True))
+    assert openssl.selfsigned(object(), "/t", "rsa2048", "a.example",
+                              "client") == ("/t/client.crt", "/t/client.key")
+
+
+def test_selfsigned_failure_raises(monkeypatch, fake_shim):  # noqa: F811
+    """A failure is worth reading: each stream that is not empty is
+    logged whole, in one message."""
+    monkeypatch.setattr("pyte.job.run", lambda pco, prog, argv, **kw:
+                        _RunResult(False, "no such directory\nreq failed\n"))
+    with pytest.raises(OpensslError, match="no such directory"):
+        openssl.selfsigned(object(), "/nope", "rsa2048", "a.example")
+    assert fake_shim.texts(fake_shim.TE_LL_RING) == [
+        "openssl req stderr:\nno such directory\nreq failed\n"]
+
+
+def test_wait_silent_on_a_refused_run_does_not_raise(fake_shim):  # noqa: F811
+    job = _Job(JobStatus(StatusKind.EXITED, 1))
+    with openssl.run(_Pco(job), ClientOpts(host="h")) as c:
+        c.wait_silent()
+
+
+class _HungJob(_Job):
+    """A client that never exits on its own."""
+
+    def __init__(self, text):
+        super().__init__(text=text)
+        self.stopped = False
+        self.stop_calls = 0
+
+    def wait(self, timeout=None):
+        if timeout == 0 and self.stopped:
+            return JobStatus(StatusKind.SIGNALED, 15)
+        raise TeTimeoutError(1, "still running")
+
+    def stop(self, timeout=10.0, signal="SIGTERM"):
+        self.stopped = True
+        self.stop_calls += 1
+
+
+def test_run_client_outliving_the_timeout_is_a_result(fake_shim):  # noqa: F811
+    job = _HungJob(_fixture("openssl_sclient_tls13.txt").split("--- stderr ---")[0])
+    with openssl.run(_Pco(job), ClientOpts(host="h")) as c:
+        res = c.wait(timeout=0.1)
+    assert job.stopped
+    assert res.completed and res.rc is None and res.version == "TLSv1.3"
+    assert res.response.startswith(b"HTTP/1.0 200")
+
+
+class _HungRecordingJob(_HungJob):
+    """A hung client whose waits are recorded."""
+
+    def wait(self, timeout=None):
+        self.waits.append(timeout)
+        return super().wait(timeout)
+
+
+def test_run_with_no_answer_end_in_its_time_limit_is_stopped_at_once(
+        fake_shim):  # noqa: F811
+    """The wait for the answer's end took the whole time limit: the
+    client is looked at once, not given another second, and stopped --
+    a session nobody ends takes its time limit, not one more second."""
+    job = _HungRecordingJob("")
+    job.answered = "never"
+    with openssl.run(_Pco(job), ClientOpts(host="h", end=_END)) as c:
+        res = c.wait(timeout=5.0)
+    assert job.waits[0] == 0 and job.stopped and res.rc is None
+    assert not job.stdin.closed
+
+
+def test_wait_silent_ends_the_session_once_the_answer_is_in(
+        fake_shim):  # noqa: F811
+    """wait_silent() closes the input once the answer's end is in, as
+    wait() does."""
+    job = _Job()
+    with openssl.run(_Pco(job), ClientOpts(host="h", end=_END)) as c:
+        c.wait_silent()
+    assert job.stdin.closed
+    assert job.events.index(("close",)) < len(job.events) - 1
+
+
+def test_wait_silent_on_a_client_outliving_the_timeout(fake_shim):  # noqa: F811
+    job = _HungJob("")
+    with openssl.run(_Pco(job), ClientOpts(host="h")) as c:
+        c.wait_silent(timeout=0.1)
+    assert job.stopped and job.stop_calls == 1
+
+
+def test_server_runs_quietly_and_is_ready_once_it_listens(monkeypatch):
+    """No shell around it: stopped with SIGTERM it dies of it, which the
+    agent says in one line (no warning).  No fixed delay: it is ready
+    once it prints the line it prints when it listens."""
+    import re
+    import signal
+    seen = {}
+
+    @openssl.contextmanager
+    def fake_serve(pco, program, argv, **kw):
+        seen.update(program=program, argv=argv, kw=kw)
+        yield openssl.Endpoint(kw["host"], kw["port"])
+
+    monkeypatch.setattr(openssl, "serve", fake_serve)
+    opts = ServerOpts(host="0.0.0.0", cert="/t/c.pem", key="/t/k.pem")
+    with openssl.server(None, opts) as ep:
+        assert ep.port == 443
+    assert seen["program"] == "openssl"
+    assert seen["argv"] == opts.argv()
+    assert seen["kw"]["term"] == signal.SIGTERM
+    assert seen["kw"]["quiet"] is True
+    # Its stderr is a warning by default; it is checked for having
+    # started, an ended one raising OpensslError.
+    assert seen["kw"]["log_level"] == "WARN"
+    assert seen["kw"]["ended_error"] is OpensslError
+    # s_server's own line once it listens (stdout, host test).
+    assert re.search(seen["kw"]["ready"], "Using default temp DH "
+                     "parameters\nACCEPT\n", re.MULTILINE)
+    with openssl.server(None, opts, log_level="RING", ready_timeout=2.0):
+        pass
+    assert (seen["kw"]["log_level"], seen["kw"]["ready_timeout"]) == (
+        "RING", 2.0)
+
+
+def test_server_error_carries_the_stderr_tail():
+    assert OpensslError("boom").stderr_tail == ""
+
+
+# -- options for TLS feature coverage ---------------------------------------
+
+@pytest.mark.parametrize(("opts", "tail"), [
+    ({"fallback_scsv": True}, ["-fallback_scsv"]),
+    ({"status": True}, ["-status"]),
+    ({"no_ems": True}, ["-no_ems"]),
+    ({"sess_out": "/t/s"}, ["-sess_out", "/t/s"]),
+    ({"sess_in": "/t/s"}, ["-sess_in", "/t/s"]),
+    ({"sess_in": "/t/s", "early_data": "/t/e"},
+     ["-sess_in", "/t/s", "-early_data", "/t/e"])])
+def test_client_argv_feature_options(opts, tail):
+    argv = ClientOpts(host="h", **opts).argv()
+    assert argv[-len(tail):] == tail and "-ign_eof" not in argv
+
+
+@pytest.mark.parametrize(("opts", "tail"), [
+    ({"alpn": ("h2", "http/1.1")}, ["-alpn", "h2,http/1.1"]),
+    ({"early_data": True}, ["-early_data"]),
+    ({"client_renegotiation": True}, ["-client_renegotiation"]),
+    ({"status_file": "/t/r.der"}, ["-status_file", "/t/r.der"])])
+def test_server_argv_feature_options(opts, tail):
+    argv = ServerOpts(host="h", cert="c", key="k", **opts).argv()
+    assert argv[-len(tail):] == tail
+
+
+def test_client_commands_run_without_ign_eof():
+    opts = ClientOpts(host="h", commands=("key_update",))
+    assert "-ign_eof" not in opts.argv()
+    assert opts.command_writes() == (b"K\n",)
+    assert ClientOpts(host="h", commands=("renegotiate",)
+                      ).command_writes() == (b"R\n",)
+
+
+def test_an_unknown_command_is_refused():
+    with pytest.raises(ValueError, match="rekey"):
+        ClientOpts(host="h", commands=("rekey",)).argv()
+
+
+def test_run_writes_each_command_then_the_request(monkeypatch,
+                                                  fake_shim):  # noqa: F811
+    """s_client reads its input once its handshake is over, and a command
+    and the request in one read lose the request (seen on host test with
+    a handshake held two seconds): the first command waits for the line
+    s_client prints then, each goes a pause before what follows."""
+    job = _Job(text=_fixture("openssl_sclient_tls13.txt").split(
+        "--- stderr ---")[0])
+    monkeypatch.setattr("pyte.tools._tlsresult.time.sleep",
+                        lambda s: job.events.append(("pause", s)))
+    opts = ClientOpts(host="h", commands=("key_update", "renegotiate"))
+    with openssl.run(_Pco(job), opts) as c:
+        c.wait()
+    assert _no_waits(job.events) == [
+        ("ready", 15.0), ("send", b"K\n"), ("pause", 1.0), ("send", b"R\n"),
+        ("pause", 1.0), ("send", b"GET / HTTP/1.0\r\n\r\n")]
+
+
+def test_run_waits_for_the_summary_line_of_the_handshake(fake_shim):  # noqa: F811
+    """The line waited for is the summary's first, which s_client prints
+    once its handshake is over and before it reads its input: nothing of
+    the real output before it matches."""
+    import re
+    text = _fixture("openssl_sclient_tls13.txt")
+    job = _Job(text=text.split("--- stderr ---")[0])
+    with openssl.run(_Pco(job), ClientOpts(host="h", commands=("key_update",))):
+        pass
+    ready, = job.stdout.ready
+    first = re.search(ready.regex, text, re.MULTILINE)
+    assert text[first.start():].startswith("New, TLSv1.3, Cipher is ")
+
+
+@pytest.mark.parametrize("ready", ["never", "ended"])
+def test_run_writes_nothing_to_a_client_not_past_its_handshake(
+        ready, monkeypatch, fake_shim):  # noqa: F811
+    """No line in the time limit, or an output that ended first: nothing
+    more is written, and the run keeps the time limit it started with."""
+    clock = [100.0, 114.5]
+    monkeypatch.setattr("pyte.tools._tlsresult.time.monotonic",
+                        lambda: clock.pop(0) if len(clock) > 1 else clock[0])
+    job = _Job(JobStatus(StatusKind.EXITED, 1), ready=ready)
+    opts = ClientOpts(host="h", commands=("key_update",))
+    with openssl.run(_Pco(job), opts) as c:
+        res = c.wait()
+    assert _no_waits(job.events) == [("ready", 15.0)]
+    assert job.stdin.sent == []
+    assert job.waits[0] == 1.0
+    assert not res.completed
+    said = " ".join(fake_shim.texts(fake_shim.TE_LL_RING))
+    assert "No command was sent to openssl s_client" in said
+
+
+def test_run_without_commands_writes_the_request_at_once(fake_shim):  # noqa: F811
+    job = _Job(text=_fixture("openssl_sclient_tls13.txt").split(
+        "--- stderr ---")[0], ready="never")
+    with openssl.run(_Pco(job), ClientOpts(host="h")) as c:
+        c.wait()
+    assert _no_waits(job.events) == [("send", b"GET / HTTP/1.0\r\n\r\n")]
+    assert job.stdout.ready == [] and job.waits[0] == 15.0
+
+
+_RULE = "---\n"
+_PAGE = ("HTTP/1.0 200 ok\n\n<pre>\nNew, TLSv1.2, Cipher is X\n"
+         "Reused, TLSv1.3, Cipher is Y\nALPN protocol: nope\n")
+
+
+def _summary(first, *lines):
+    return ("CONNECTED(00000003)\n" + _RULE + first + "\n"
+            "Protocol: TLSv1.3\n" + "".join(f"{x}\n" for x in lines)
+            + "Verify return code: 21 (unable to verify)\n" + _RULE)
+
+
+def _out(summary, err=""):
+    return summary + _PAGE + "--- stderr ---\n" + err
+
+
+def test_parse_alpn_chosen():
+    res = openssl._parse(_out(_summary(
+        "New, TLSv1.2, Cipher is ECDHE-RSA-AES256-GCM-SHA384",
+        "ALPN protocol: h2")), rc=0)
+    assert res.alpn == "h2" and res.reused is False
+
+
+def test_parse_no_alpn_negotiated():
+    res = openssl._parse(_out(_summary(
+        "New, TLSv1.2, Cipher is ECDHE-RSA-AES256-GCM-SHA384",
+        "No ALPN negotiated")), rc=0)
+    assert res.alpn is None
+
+
+def test_parse_reused_session_and_the_page_repeating_the_line():
+    res = openssl._parse(_out(_summary(
+        "Reused, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384")), rc=0)
+    assert res.reused is True
+    assert res.version == "TLSv1.3" and res.cipher == "TLS_AES_256_GCM_SHA384"
+
+
+@pytest.mark.parametrize("word", ["accepted", "rejected"])
+def test_parse_early_data(word):
+    res = openssl._parse(_out(_summary(
+        "Reused, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384",
+        f"Early data was {word}")), rc=0)
+    assert res.early_data == word
+
+
+def test_parse_early_data_not_sent_is_none():
+    res = openssl._parse(_out(_summary(
+        "New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384",
+        "Early data was not sent")), rc=0)
+    assert res.early_data is None
+
+
+def test_parse_ignores_a_long_ticket_dump_before_the_lines():
+    dump = ("Post-Handshake New Session Ticket arrived:\nSSL-Session:\n"
+            + "".join(f"    Key {i}: {'ab' * 40}\n" for i in range(60)))
+    summary = _summary("Reused, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384",
+                       "ALPN protocol: h2", "Early data was accepted")
+    res = openssl._parse(_out(
+        "CONNECTED(00000003)\n" + dump.replace("SSL-Session:", "x:")
+        + summary[len("CONNECTED(00000003)\n"):]), rc=0)
+    assert (res.alpn, res.reused, res.early_data) == ("h2", True, "accepted")
+
+
+def test_parse_takes_the_server_s_certificate_past_a_stapled_status():
+    """With -status, s_client prints the stapled response first, and the
+    responder's certificate in it (host test): the leaf is still the
+    server's."""
+    res = openssl._parse(_fixture("openssl_sclient_stapled.txt"), rc=0)
+    assert b"ssl-insp.napts.tests.local" in res.peer_cert
+    assert res.stapled is True and res.completed
+
+
+def test_parse_a_session_with_a_client_certificate_line_buffered():
+    """Line-buffered, as it is run, s_client prints each ticket whole
+    and before the page (host test, an RSA client certificate): the
+    response is the page alone."""
+    res = openssl._parse(_fixture("openssl_sclient_client_cert.txt"), rc=0)
+    assert res.completed
+    assert res.response.startswith(b"HTTP/1.0 200 ok")
+    assert res.response.rstrip().endswith(b"</HTML>")
+    assert b"Post-Handshake" not in res.response
+    assert b"read R BLOCK" not in res.response
+
+
+def test_parse_ends_on_a_ticket_the_page_split():
+    """Fully buffered, s_client's stdout splits a ticket's dump with the
+    page when the tickets outgrow its buffer (host test, an RSA client
+    certificate): the parse still ends."""
+    code = ("import sys\nfrom pyte.tools import openssl\n"
+            "openssl._parse(open(sys.argv[1]).read(), 0)\n")
+    src = Path(openssl.__file__).parents[2]
+    subprocess.run([sys.executable, "-c", code,
+                    str(DATA / "openssl_sclient_ticket_split.txt")],
+                   env={"PYTHONPATH": str(src)}, check=True, timeout=20)
+
+
+def test_parse_stapled_response():
+    ocsp = ("OCSP response: \n======\nOCSP Response Data:\n"
+            "    OCSP Response Status: successful (0x0)\n"
+            "    Cert Status: good\n======\n")
+    res = openssl._parse(_out(ocsp + _summary(
+        "New, TLSv1.2, Cipher is ECDHE-RSA-AES256-GCM-SHA384")), rc=0)
+    assert res.stapled is True
+
+
+def test_parse_no_staple_sent():
+    res = openssl._parse(_out("OCSP response: no response sent\n" + _summary(
+        "New, TLSv1.2, Cipher is ECDHE-RSA-AES256-GCM-SHA384")), rc=0)
+    assert res.stapled is False
+
+
+def test_parse_status_not_asked_is_none():
+    res = openssl._parse(_out(_summary(
+        "New, TLSv1.2, Cipher is ECDHE-RSA-AES256-GCM-SHA384")), rc=0)
+    assert res.stapled is None and res.acted == ()
+
+
+def test_parse_acted_from_stderr():
+    res = openssl._parse(_out(_summary(
+        "New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384"),
+        "Connecting to 127.0.0.1\nKEYUPDATE\n"), rc=0)
+    assert res.acted == ("key_update",)
+    res = openssl._parse(_out(_summary(
+        "New, TLSv1.2, Cipher is X"), "RENEGOTIATING\nverify error:x\n"),
+        rc=0)
+    assert res.acted == ("renegotiate",)
+
+
+def test_parse_a_refused_session_has_no_reused():
+    res = openssl._parse(_out(_summary("New, (NONE), Cipher is (NONE)")),
+                         rc=1)
+    assert res.reused is None and res.alpn is None
+
+
+def test_stapled_steps():
+    steps = openssl._stapled_steps("/t", "rsa2048", "a.example")
+    assert [s[0] for s in steps] == ["openssl"] * 4
+    assert [s[1][0] for s in steps] == ["req", "req", "x509", "ocsp"]
+    assert [s[1][1] for s in steps[:2]] == ["-quiet", "-quiet"]
+    csr = steps[1][1]
+    assert csr[csr.index("-newkey") + 1] == "rsa:2048"
+    assert "subjectAltName=DNS:a.example" in csr
+    ocsp = steps[3][1]
+    assert ocsp[ocsp.index("-index") + 1] == "/t/stapled-ca.index"
+    assert ocsp[ocsp.index("-respout") + 1] == "/t/stapled-rsa2048.der"
+    assert ocsp[ocsp.index("-cert") + 1] == "/t/stapled-rsa2048.crt"
+
+
+def test_stapled_steps_an_address_makes_an_ip_name():
+    steps = openssl._stapled_steps("/t", "ecdsa-p256", "192.0.2.1")
+    assert "subjectAltName=IP:192.0.2.1" in steps[1][1]
+
+
+def test_stapled_steps_reject_unknown_key_type():
+    with pytest.raises(ValueError, match="dsa"):
+        openssl._stapled_steps("/t", "dsa", "a.example")
+
+
+def test_stapled_index_line():
+    """The CA's index of the certificate it issued: written by a file
+    RPC, never a shell job."""
+    from datetime import UTC, datetime
+    now = datetime(2026, 12, 10, 12, 0, 0, tzinfo=UTC)
+    assert openssl._stapled_index("/t", "a.example", now) == (
+        "/t/stapled-ca.index",
+        b"V\t261212120000Z\t\t1234\tunknown\t/CN=a.example\n")
+
+
+class _FilePco:
+    def __init__(self, events):
+        self.events = events
+
+    def file_put(self, path, data):
+        self.events.append(("file_put", path))
+
+
+def test_stapled_returns_the_paths(monkeypatch, fake_shim):  # noqa: F811
+    seen = []
+    monkeypatch.setattr("pyte.job.run", lambda pco, prog, argv, **kw: (
+        seen.append((prog, kw)) or _RunResult(True)))
+    assert openssl.stapled(_FilePco(seen), "/t", "rsa2048", "a.example") == (
+        "/t/stapled-rsa2048.crt", "/t/stapled-rsa2048.key",
+        "/t/stapled-rsa2048.der")
+    quiet = ("openssl", {"quiet": True, "log_level": None})
+    assert seen == [("file_put", "/t/stapled-ca.index"), *[quiet] * 4]
+
+
+def test_stapled_failure_raises(monkeypatch, fake_shim):  # noqa: F811
+    monkeypatch.setattr("pyte.job.run", lambda pco, prog, argv, **kw:
+                        _RunResult(False, "boom"))
+    with pytest.raises(OpensslError, match="boom"):
+        openssl.stapled(_FilePco([]), "/t", "rsa2048", "a.example")
