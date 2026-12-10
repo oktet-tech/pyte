@@ -1200,3 +1200,58 @@ def test_a_quiet_job_that_cannot_be_made_is_said(monkeypatch):
         Job.create(_quiet_server(lib), "tcpdump", ["-n"], quiet=True)
     assert warned == ["Making the job of tcpdump on Agt_A failed: "
                       "job_create(tcpdump): TAPI-EFAIL (0x7)"]
+
+
+# ---------------------------------------------------------------------------
+# InputChannel.close(): the end of the job's input
+# ---------------------------------------------------------------------------
+
+def test_closing_the_input_deallocates_the_channel(monkeypatch):
+    """tapi_job_dealloc_channels() closes the agent's end of the pipe:
+    the tool reads the end of its input.  The channel is gone then, and
+    a second close does nothing."""
+    lib = _fake_shim(monkeypatch)
+
+    def dealloc(chans, n):
+        lib.calls.append(("dealloc", list(chans), n))
+        return 0
+    lib.pyte_job_dealloc_channels = dealloc
+    job = _fake_job(handle="job-h")
+    stdin = job.stdin
+    lib.calls.clear()
+
+    stdin.close()
+    stdin.close()
+
+    assert lib.calls == [("dealloc", ["in-h"], 1)]
+    from pyte.errors import ClosedResourceError
+    with pytest.raises(ClosedResourceError, match="closed"):
+        stdin.send(b"more")
+
+
+def test_a_failed_close_leaves_the_input_open(monkeypatch):
+    from pyte.errors import TeError
+    lib = _fake_shim(monkeypatch)
+    lib.pyte_job_dealloc_channels = lambda chans, n: 12
+    job = _fake_job(handle="job-h")
+    stdin = job.stdin
+
+    with pytest.raises(TeError):
+        stdin.close()
+    stdin.send(b"still open")
+    assert ("send", "in-h", b"still open", 10) in lib.calls
+
+
+def test_a_quiet_job_says_a_close_of_its_input_that_failed(monkeypatch):
+    """The scenario of a client whose input close fails: without this
+    line the run would show only that it ran to its time limit."""
+    from pyte.errors import TeError
+    lib = _fake_shim(monkeypatch)
+    lib.pyte_job_dealloc_channels = lambda chans, n: 9
+    job = _quiet_job(lib, monkeypatch)
+    warned = _warned(monkeypatch)
+
+    with pytest.raises(TeError):
+        job.stdin.close()
+    assert warned == ["Closing the input of stdbuf -oL openssl s_client "
+                      "... on Agt_A failed: TAPI-EFAIL (0x9)"]

@@ -1443,6 +1443,19 @@ pyte_job_send_nojmp(tapi_job_channel_t *channel, const char *data,
 }
 
 te_errno
+pyte_job_dealloc_channels(tapi_job_channel_t **channels, unsigned int n)
+{
+    tapi_job_channel_t *set[n + 1];
+    unsigned int i;
+
+    for (i = 0; i < n; i++)
+        set[i] = channels[i];
+    set[n] = NULL;
+    PYTE_GUARD_RC(tapi_job_dealloc_channels(set));
+    return 0;
+}
+
+te_errno
 pyte_job_send(tapi_job_channel_t *channel, const char *data, size_t len)
 {
     PYTE_GUARD_RC(pyte_job_send_nojmp(channel, data, len));

@@ -178,12 +178,15 @@ class InputChannel:
     def __init__(self, job: Job, handle):
         self._job = job
         self._h = handle
+        self._closed = False
 
     def _handle(self):
-        """The live C handle; raises after the owning job is destroyed."""
+        """The live C handle; raises once the input is closed or the
+        owning job is destroyed."""
         if self._h is None:
+            gone = "closed" if self._closed else "destroyed"
             raise ClosedResourceError(
-                f"stdin of job {self._job.program!r} is already destroyed")
+                f"stdin of job {self._job.program!r} is already {gone}")
         return self._h
 
     def send(self, data: str | bytes) -> None:
@@ -196,6 +199,26 @@ class InputChannel:
                          "Writing to the input of",
                          f"job.send({self._job.program})",
                          reading=(TE_EPIPE,))
+
+    def close(self) -> None:
+        """End the job's input: the tool reads the end of its stdin.
+
+        tapi_job_dealloc_channels() closes the agent's end of the pipe
+        and frees the channel, so nothing more can be sent; a second
+        close does nothing.  A failed close raises and leaves the
+        input open.  This is how a tool that ends at the end of its
+        input (``openssl s_client`` without ``-ign_eof``, gnutls-cli)
+        is told to end its session.
+        """
+        if self._h is None:
+            return
+        ffi, lib = _shim()
+        arr = ffi.new("tapi_job_channel_t *[]", [self._h])
+        self._job._check(lib.pyte_job_dealloc_channels(arr, 1),
+                         "Closing the input of",
+                         f"job.close_input({self._job.program})")
+        self._h = None
+        self._closed = True
 
     def __repr__(self) -> str:
         return f"<InputChannel stdin of {self._job.program}>"

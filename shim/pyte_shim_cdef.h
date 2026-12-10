@@ -175,6 +175,8 @@ te_errno pyte_job_receive_many(tapi_job_channel_t **filters, unsigned int n,
                                int **out_eos, unsigned int *out_count);
 void pyte_job_receive_many_free(char **datas, size_t *lens, int *eos,
                                 unsigned int count);
+te_errno pyte_job_dealloc_channels(tapi_job_channel_t **channels,
+                                   unsigned int n);
 te_errno pyte_job_send(tapi_job_channel_t *channel, const char *data,
                        size_t len);
 te_errno pyte_job_poll(tapi_job_channel_t **channels, unsigned int n,
