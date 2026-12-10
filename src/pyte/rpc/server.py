@@ -436,3 +436,27 @@ class RpcServer:
     def file_get(self, path: str) -> bytes:
         from pyte.rpc.files import file_get
         return file_get(self, path)
+
+    def mkdtemp(self, prefix: str = "/tmp/pyte.") -> str:
+        """Make a private directory on the agent; see
+        :func:`pyte.rpc.files.mkdtemp`."""
+        from pyte.rpc.files import mkdtemp
+        return mkdtemp(self, prefix)
+
+    def rmtree(self, path: str) -> None:
+        """Remove a directory and what it holds on the agent; see
+        :func:`pyte.rpc.files.rmtree`."""
+        from pyte.rpc.files import rmtree
+        rmtree(self, path)
+
+    def file_size(self, path: str) -> int | None:
+        """A file's size on the agent, None when it is not there; see
+        :func:`pyte.rpc.files.file_size`."""
+        from pyte.rpc.files import file_size
+        return file_size(self, path)
+
+    def is_executable(self, path: str) -> bool:
+        """Whether a program is on the agent (a bare name is looked up
+        on its PATH); see :func:`pyte.rpc.files.is_executable`."""
+        from pyte.rpc.files import is_executable
+        return is_executable(self, path)

@@ -40,6 +40,7 @@
 #include "tapi_rpc_socket.h"
 #include "tapi_rpc_unistd.h"
 #include "tapi_rpc_stdio.h"
+#include "tapi_rpc_misc.h"
 #include "tapi_env.h"
 #include "tapi_cfg_net.h"
 #include "tapi_sockaddr.h"
@@ -100,6 +101,8 @@
 /* rpc_open() mode is an RPC bitmap (te_rpc_sys_stat.h), not raw octal */
 #define PYTE_MODE_0644 \
     (RPC_S_IRUSR | RPC_S_IWUSR | RPC_S_IRGRP | RPC_S_IROTH)
+/* rpc_mkdir() mode of a private directory (mkdtemp's) */
+#define PYTE_MODE_0700 RPC_S_IRWXU
 /* Socket options for pyte_rpc_setsockopt_int() (rpc_sockopt values) */
 #define PYTE_SO_REUSEADDR RPC_SO_REUSEADDR
 #define PYTE_SO_REUSEPORT RPC_SO_REUSEPORT
@@ -223,6 +226,13 @@ extern te_errno pyte_rpc_write(rcf_rpc_server *rpcs, int fd,
                                const uint8_t *buf, size_t count, int *out);
 extern te_errno pyte_rpc_unlink(rcf_rpc_server *rpcs, const char *path,
                                 int *out);
+extern te_errno pyte_rpc_mkdir(rcf_rpc_server *rpcs, const char *path,
+                               int mode, int *out);
+extern te_errno pyte_rpc_remove_dir_with_files(rcf_rpc_server *rpcs,
+                                               const char *path, int *out);
+extern te_errno pyte_rpc_te_file_check_executable(rcf_rpc_server *rpcs,
+                                                  const char *path,
+                                                  te_errno *out);
 extern te_errno pyte_rpc_getpid(rcf_rpc_server *rpcs, int *out);
 extern te_errno pyte_rpc_gethostname(rcf_rpc_server *rpcs, char *buf,
                                      size_t len, int *out);

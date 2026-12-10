@@ -590,3 +590,190 @@ def test_server_run_passes_log_level_through(monkeypatch):
     assert seen == {"level": None, "quiet": False}
     srv.run("prog", quiet=True)
     assert seen == {"level": "RING", "quiet": True}
+
+
+# -- directories, sizes and programs on the agent: RPCs, never jobs ------
+
+class _FilesLib:
+    """The shim's file RPCs over a fake agent file system: *dirs* and
+    *files* (path -> size); *programs* found on its PATH."""
+
+    PYTE_ENOENT = 2
+    PYTE_EEXIST = 17
+    PYTE_MODE_0700 = 0o700
+
+    def __init__(self, dirs=(), files=None, programs=()):
+        self.dirs = set(dirs)
+        self.files = dict(files or {})
+        self.programs = set(programs)
+        self.calls = []
+        self.errno = 0
+        self.open_errno = 0
+
+    def _fail(self, code, out):
+        self.errno = code
+        out[0] = -1
+        return 0
+
+    def pyte_rpc_mkdir(self, h, path, mode, out):
+        path = bytes(path).decode()
+        self.calls.append(("mkdir", path, mode))
+        if path in self.dirs:
+            return self._fail(self.PYTE_EEXIST, out)
+        self.dirs.add(path)
+        out[0] = 0
+        return 0
+
+    def pyte_rpc_remove_dir_with_files(self, h, path, out):
+        path = bytes(path).decode()
+        self.calls.append(("remove_dir_with_files", path))
+        if path not in self.dirs:
+            return self._fail(self.PYTE_ENOENT, out)
+        self.dirs.discard(path)
+        self.files = {f: n for f, n in self.files.items()
+                      if not f.startswith(path + "/")}
+        out[0] = 0
+        return 0
+
+    PYTE_O_RDONLY = 0
+    PYTE_O_WRONLY = 1
+    PYTE_O_CREAT = 0o100
+    PYTE_O_TRUNC = 0o1000
+    PYTE_O_APPEND = 0o2000
+    PYTE_MODE_0644 = 0o644
+
+    def pyte_rpc_open(self, h, path, flags, mode, out):
+        path = bytes(path).decode()
+        self.calls.append(("open", path))
+        if path not in self.files:
+            return self._fail(self.open_errno or self.PYTE_ENOENT, out)
+        self.opened = path
+        out[0] = 7
+        return 0
+
+    def pyte_rpc_lseek(self, h, fd, pos, whence, out):
+        self.calls.append(("lseek", pos, whence))
+        out[0] = self.files[self.opened] + pos if whence == 2 else pos
+        return 0
+
+    def pyte_rpc_close(self, h, fd, out):
+        self.calls.append(("close",))
+        out[0] = 0
+        return 0
+
+    def pyte_rpc_te_file_check_executable(self, h, path, out):
+        path = bytes(path).decode()
+        self.calls.append(("te_file_check_executable", path))
+        out[0] = 0 if path in self.programs else self.PYTE_ENOENT
+        return 0
+
+    def pyte_rpc_errno(self, h):
+        return self.errno
+
+    def pyte_rpc_err_msg(self, h):
+        return self.ffi.new("char[]", b"")
+
+    @staticmethod
+    def pyte_rc_error(rc):
+        return rc
+
+    @staticmethod
+    def pyte_rc_module(rc):
+        return 0
+
+    def te_rc_mod2str(self, rc):
+        return self.ffi.new("char[]", b"RPC")
+
+    def te_rc_err2str(self, rc):
+        return self.ffi.new("char[]", b"E")
+
+
+def _files_server(monkeypatch, **kw):
+    import cffi
+    lib = _FilesLib(**kw)
+    ffi = cffi.FFI()
+    ffi.cdef("typedef unsigned int te_errno;")
+    lib.ffi = ffi
+    monkeypatch.setitem(sys.modules, "pyte._shim",
+                        types.SimpleNamespace(ffi=ffi, lib=lib))
+    return _bare_server(), lib
+
+
+def test_mkdtemp_makes_a_private_directory_by_one_rpc(monkeypatch):
+    srv, lib = _files_server(monkeypatch)
+    path = srv.mkdtemp()
+    assert path.startswith("/tmp/pyte.") and len(path) > len("/tmp/pyte.")
+    assert lib.calls == [("mkdir", path, lib.PYTE_MODE_0700)]
+    assert srv.mkdtemp(prefix="/var/tmp/nap.").startswith("/var/tmp/nap.")
+
+
+def test_mkdtemp_takes_another_name_when_one_is_taken(monkeypatch):
+    import secrets
+    names = iter(["aa", "aa", "bb"])
+    monkeypatch.setattr(secrets, "token_hex", lambda n: next(names))
+    srv, lib = _files_server(monkeypatch)
+    assert srv.mkdtemp() == "/tmp/pyte.aa"
+    assert srv.mkdtemp() == "/tmp/pyte.bb"
+    assert [c[1] for c in lib.calls] == ["/tmp/pyte.aa"] * 2 + ["/tmp/pyte.bb"]
+
+
+def test_mkdtemp_raises_what_is_not_a_taken_name(monkeypatch):
+    from pyte.errors import RpcError
+    srv, lib = _files_server(monkeypatch)
+
+    def refused(h, path, mode, out):
+        lib.errno = 13
+        out[0] = -1
+        return 0
+    lib.pyte_rpc_mkdir = refused
+    with pytest.raises(RpcError, match="mkdir"):
+        srv.mkdtemp()
+
+
+def test_rmtree_removes_a_directory_and_what_it_holds(monkeypatch):
+    from pyte.errors import RpcError
+    srv, lib = _files_server(monkeypatch, dirs={"/tmp/d"},
+                             files={"/tmp/d/a.key": 5})
+    srv.rmtree("/tmp/d")
+    assert lib.calls == [("remove_dir_with_files", "/tmp/d")]
+    assert lib.dirs == set() and lib.files == {}
+    with pytest.raises(RpcError, match="remove_dir_with_files"):
+        srv.rmtree("/tmp/d")
+
+
+def test_rmtree_refuses_an_empty_or_root_path(monkeypatch):
+    srv, lib = _files_server(monkeypatch)
+    for path in ("", "/", "relative"):
+        with pytest.raises(ValueError, match="absolute path below"):
+            srv.rmtree(path)
+    assert lib.calls == []
+
+
+def test_file_size_says_none_for_a_file_that_is_not_there(monkeypatch):
+    """Opened, sized by a seek to its end, closed: three RPCs (this TE's
+    agent answers no stat RPC)."""
+    srv, lib = _files_server(monkeypatch, files={"/tmp/s.pem": 0,
+                                                 "/tmp/t.pem": 1234})
+    assert srv.file_size("/tmp/t.pem") == 1234
+    assert lib.calls == [("open", "/tmp/t.pem"), ("lseek", 0, 2),
+                         ("close",)]
+    assert srv.file_size("/tmp/s.pem") == 0
+    lib.calls.clear()
+    assert srv.file_size("/tmp/none.pem") is None
+    assert lib.calls == [("open", "/tmp/none.pem")]
+
+
+def test_file_size_raises_another_failure(monkeypatch):
+    from pyte.errors import RpcError
+    srv, lib = _files_server(monkeypatch)
+    lib.open_errno = 13
+    with pytest.raises(RpcError, match="open"):
+        srv.file_size("/root/x")
+
+
+def test_is_executable_looks_a_program_up_by_one_rpc(monkeypatch):
+    srv, lib = _files_server(monkeypatch, programs={"openssl"})
+    assert srv.is_executable("openssl") is True
+    assert srv.is_executable("gnutls-cli") is False
+    assert lib.calls == [("te_file_check_executable", "openssl"),
+                         ("te_file_check_executable", "gnutls-cli")]

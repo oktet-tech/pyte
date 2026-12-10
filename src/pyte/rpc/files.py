@@ -1,11 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (C) 2026 Konstantin Ushakov
-"""RPC files: pythonic facade over tapi_rpc_unistd file calls."""
+"""RPC files: pythonic facade over tapi_rpc_unistd file calls.
+
+File operations and program look-ups on an agent are RPC calls, one
+line each in the log, never jobs (``mktemp``, ``rm``, ``test``, ``command
+-v`` run as a tool cost a dozen RPC lines each).
+"""
 from __future__ import annotations
+
+import secrets
 
 from pyte._cleanup import cleanup_all
 from pyte._util import enc as _enc
 from pyte._util import shim as _shim
+from pyte.errors import RpcError
 
 
 class RpcFile:
@@ -147,3 +155,79 @@ def file_get(server, path: str) -> bytes:
                 break
             chunks.append(chunk)
     return b"".join(chunks)
+
+
+#: Names mkdtemp() tries before it gives up on finding a free one.
+_MKDTEMP_TRIES = 10
+
+
+def mkdtemp(server, prefix: str = "/tmp/pyte.") -> str:
+    """Make a directory only its owner may use (mode 0700) on the RPC
+    server, named *prefix* and a random part; return its path.
+
+    One ``mkdir`` RPC (TE has no mkdtemp RPC): a name already taken is
+    tried again with another random part, any other failure raises
+    :class:`~pyte.errors.RpcError`.
+    """
+    ffi, lib = _shim()
+    for _ in range(_MKDTEMP_TRIES):
+        path = f"{prefix}{secrets.token_hex(5)}"
+        out = ffi.new("int *")
+        rc = lib.pyte_rpc_mkdir(server._handle(), _enc(path),
+                                lib.PYTE_MODE_0700, out)
+        try:
+            server._check_call(rc, out[0], lambda v: v == 0,
+                               f"mkdir({path})")
+        except RpcError as err:
+            if err.code != lib.pyte_rc_error(lib.PYTE_EEXIST):
+                raise
+            continue
+        return path
+    raise RuntimeError(f"mkdtemp({prefix}): {_MKDTEMP_TRIES} names were "
+                       "all taken")
+
+
+def rmtree(server, path: str) -> None:
+    """Remove the directory *path* and everything in it on the RPC
+    server: one ``remove_dir_with_files`` RPC.  An empty, relative or
+    root path is refused before anything is sent."""
+    if not path.startswith("/") or path.rstrip("/") == "":
+        raise ValueError(f"rmtree takes an absolute path below /, not "
+                         f"{path!r}")
+    ffi, lib = _shim()
+    out = ffi.new("int *")
+    rc = lib.pyte_rpc_remove_dir_with_files(server._handle(), _enc(path),
+                                            out)
+    server._check_call(rc, out[0], lambda v: v == 0,
+                       f"remove_dir_with_files({path})")
+
+
+def file_size(server, path: str) -> int | None:
+    """The size of the file *path* on the RPC server, or None when
+    there is no such file.  (``test -s``: there, and not empty, is a
+    size above 0.)  Opened, sized by seeking to its end, and closed:
+    three RPCs, as this TE's agent answers no ``stat`` RPC (its
+    rpc_stat_func() finds no te_stat on the agent: RPC-ERPCNOTSUPP on
+    host test).  Any other failure raises."""
+    _ffi, lib = _shim()
+    try:
+        f = open_file(server, path, "r")
+    except RpcError as err:
+        if err.code == lib.pyte_rc_error(lib.PYTE_ENOENT):
+            return None
+        raise
+    with f:
+        return f.seek(0, 2)
+
+
+def is_executable(server, path: str) -> bool:
+    """Is *path* an executable file on the RPC server?  A bare name is
+    looked up on the agent's PATH, as ``command -v`` does: one
+    ``te_file_check_executable`` RPC."""
+    ffi, lib = _shim()
+    out = ffi.new("te_errno *")
+    rc = lib.pyte_rpc_te_file_check_executable(server._handle(), _enc(path),
+                                               out)
+    server._check_call(rc, 0, lambda v: True,
+                       f"te_file_check_executable({path})")
+    return out[0] == 0

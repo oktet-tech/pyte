@@ -390,6 +390,32 @@ pyte_rpc_unlink(rcf_rpc_server *rpcs, const char *path, int *out)
 }
 
 te_errno
+pyte_rpc_mkdir(rcf_rpc_server *rpcs, const char *path, int mode, int *out)
+{
+    RPC_AWAIT_ERROR(rpcs);
+    PYTE_GUARD(*out = rpc_mkdir(rpcs, path, mode));
+    return 0;
+}
+
+te_errno
+pyte_rpc_remove_dir_with_files(rcf_rpc_server *rpcs, const char *path,
+                               int *out)
+{
+    RPC_AWAIT_ERROR(rpcs);
+    PYTE_GUARD(*out = rpc_remove_dir_with_files(rpcs, path));
+    return 0;
+}
+
+te_errno
+pyte_rpc_te_file_check_executable(rcf_rpc_server *rpcs, const char *path,
+                                  te_errno *out)
+{
+    RPC_AWAIT_ERROR(rpcs);
+    PYTE_GUARD(*out = rpc_te_file_check_executable(rpcs, path));
+    return 0;
+}
+
+te_errno
 pyte_rpc_getpid(rcf_rpc_server *rpcs, int *out)
 {
     RPC_AWAIT_ERROR(rpcs);
