@@ -1,0 +1,121 @@
+Processed 0 CA certificate(s).
+Resolving '127.0.0.1:20541'...
+Connecting to '127.0.0.1:20541'...
+- Certificate type: X.509
+- Got a certificate list of 1 certificates.
+- Certificate[0] info:
+ - subject `CN=localhost', issuer `CN=TestCA', serial 0x559b1f2363d5f4a5f35ff1f7640ab59ebe08a109, RSA key 2048 bits, signed using ECDSA-SHA256, activated `2026-12-10 10:54:26 UTC', expires `2026-12-12 10:54:26 UTC', pin-sha256="PVn+BzzDhduTZg5+d7nqu48eTCzTyMZMTIeQLGvPH50="
+	Public Key ID:
+		sha1:66eb0fd95e08a8def1eecef839896a0e91b7ab9f
+		sha256:3d59fe073cc385db93660e7e77b9eabb8f1e4c2cd3c8c64c4c87902c6bcf1f9d
+	Public Key PIN:
+		pin-sha256:PVn+BzzDhduTZg5+d7nqu48eTCzTyMZMTIeQLGvPH50=
+
+
+-----BEGIN CERTIFICATE-----
+MIICUDCCAfagAwIBAgIUVZsfI2PV9KXzX/H3ZAq1nr4IoQkwCgYIKoZIzj0EAwIw
+ETEPMA0GA1UEAwwGVGVzdENBMB4XDTI2MTIxMDEwNTQyNloXDTI2MTIxMjEwNTQy
+NlowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A
+MIIBCgKCAQEAy8i+ukQLPFoEkPKJ4/mCbQzGgGkfnnenEkJClQceEshJifcHKVcf
+YkU9yKKBWBSeZmRKTf29vJOIVqeKw6t5xm2IgW/8S/9VEWfSS8OpUsbqQqPwsHPT
+gj6uCMJsy+kwK5G5glnpoRCdKNcgxipcGlb2wxk1yGkKmzPF0ZUuv0LY+/s3vTdO
+crU8oJzC1iKJFTTihWLrSPsr5EfcaTwrcpdXR5NMi5ZFIiLCtkbI7dGcA02GJp0P
+f5i/P7VHUFnjitWkECF5BzWwgqRQZvQeh3l/AU4fYjNkg/KpLjDZX9O43ERfQY+C
+i6noqj7X4L8QRj6Tn6WTtjIIW4f2QXNwswIDAQABo14wXDAaBgNVHREEEzARggls
+b2NhbGhvc3SHBH8AAAEwHQYDVR0OBBYEFD5imm6VO1VL+JaXZM6HZwtSfsxpMB8G
+A1UdIwQYMBaAFMQXMXmcxunkMMQiSznLjahmzs2EMAoGCCqGSM49BAMCA0gAMEUC
+IHAm8yNkKojxaYlbGa8Uoe4uUs4b+KcSO5z2UIa6T/LhAiEAklo+hDVlet5symCs
+rFuvFBQwYZdW1FD9lhwzUBiy87w=
+-----END CERTIFICATE-----
+
+- Status: The certificate is NOT trusted. The certificate issuer is unknown. 
+*** PKI verification of server certificate failed...
+- Description: (TLS1.3-X.509)-(ECDHE-SECP256R1)-(RSA-PSS-RSAE-SHA256)-(AES-256-GCM)
+- Session ID: 33:87:8C:68:DB:16:AF:C1:CA:5B:BB:EB:76:EE:3F:8D:9A:F7:63:62:66:B3:74:B9:68:F5:62:C8:43:3F:06:BC
+- Options:
+- Handshake was completed
+
+- Simple Client Mode:
+
+- Rekey was completed
+HTTP/1.0 200 ok
+Content-type: text/html
+
+<HTML><BODY BGCOLOR="#ffffff">
+<pre>
+
+s_server -accept 127.0.0.1:20541 -www -cert rsa.crt -key rsa.key 
+This TLS version forbids renegotiation.
+Ciphers supported in s_server binary
+TLSv1.3    :TLS_AES_256_GCM_SHA384    TLSv1.3    :TLS_CHACHA20_POLY1305_SHA256 
+TLSv1.3    :TLS_AES_128_GCM_SHA256    TLSv1.2    :ECDHE-ECDSA-AES256-GCM-SHA384 
+TLSv1.2    :ECDHE-RSA-AES256-GCM-SHA384 TLSv1.2    :DHE-RSA-AES256-GCM-SHA384 
+TLSv1.2    :ECDHE-ECDSA-CHACHA20-POLY1305 TLSv1.2    :ECDHE-RSA-CHACHA20-POLY1305 
+TLSv1.2    :DHE-RSA-CHACHA20-POLY1305 TLSv1.2    :ECDHE-ECDSA-AES128-GCM-SHA256 
+TLSv1.2    :ECDHE-RSA-AES128-GCM-SHA256 TLSv1.2    :DHE-RSA-AES128-GCM-SHA256 
+TLSv1.2    :ECDHE-ECDSA-AES256-SHA384 TLSv1.2    :ECDHE-RSA-AES256-SHA384   
+TLSv1.2    :DHE-RSA-AES256-SHA256     TLSv1.2    :ECDHE-ECDSA-AES128-SHA256 
+TLSv1.2    :ECDHE-RSA-AES128-SHA256   TLSv1.2    :DHE-RSA-AES128-SHA256     
+TLSv1.0    :ECDHE-ECDSA-AES256-SHA    TLSv1.0    :ECDHE-RSA-AES256-SHA      
+SSLv3      :DHE-RSA-AES256-SHA        TLSv1.0    :ECDHE-ECDSA-AES128-SHA    
+TLSv1.0    :ECDHE-RSA-AES128-SHA      SSLv3      :DHE-RSA-AES128-SHA        
+TLSv1.2    :RSA-PSK-AES256-GCM-SHA384 TLSv1.2    :DHE-PSK-AES256-GCM-SHA384 
+TLSv1.2    :RSA-PSK-CHACHA20-POLY1305 TLSv1.2    :DHE-PSK-CHACHA20-POLY1305 
+TLSv1.2    :ECDHE-PSK-CHACHA20-POLY1305 TLSv1.2    :AES256-GCM-SHA384         
+TLSv1.2    :PSK-AES256-GCM-SHA384     TLSv1.2    :PSK-CHACHA20-POLY1305     
+TLSv1.2    :RSA-PSK-AES128-GCM-SHA256 TLSv1.2    :DHE-PSK-AES128-GCM-SHA256 
+TLSv1.2    :AES128-GCM-SHA256         TLSv1.2    :PSK-AES128-GCM-SHA256     
+TLSv1.2    :AES256-SHA256             TLSv1.2    :AES128-SHA256             
+TLSv1.0    :ECDHE-PSK-AES256-CBC-SHA384 TLSv1.0    :ECDHE-PSK-AES256-CBC-SHA  
+SSLv3      :SRP-RSA-AES-256-CBC-SHA   SSLv3      :SRP-AES-256-CBC-SHA       
+TLSv1.0    :RSA-PSK-AES256-CBC-SHA384 TLSv1.0    :DHE-PSK-AES256-CBC-SHA384 
+SSLv3      :RSA-PSK-AES256-CBC-SHA    SSLv3      :DHE-PSK-AES256-CBC-SHA    
+SSLv3      :AES256-SHA                TLSv1.0    :PSK-AES256-CBC-SHA384     
+SSLv3      :PSK-AES256-CBC-SHA        TLSv1.0    :ECDHE-PSK-AES128-CBC-SHA256 
+TLSv1.0    :ECDHE-PSK-AES128-CBC-SHA  SSLv3      :SRP-RSA-AES-128-CBC-SHA   
+SSLv3      :SRP-AES-128-CBC-SHA       TLSv1.0    :RSA-PSK-AES128-CBC-SHA256 
+TLSv1.0    :DHE-PSK-AES128-CBC-SHA256 SSLv3      :RSA-PSK-AES128-CBC-SHA    
+SSLv3      :DHE-PSK-AES128-CBC-SHA    SSLv3      :AES128-SHA                
+TLSv1.0    :PSK-AES128-CBC-SHA256     SSLv3      :PSK-AES128-CBC-SHA        
+---
+Ciphers common between both SSL end points:
+TLS_AES_256_GCM_SHA384     TLS_CHACHA20_POLY1305_SHA256 TLS_AES_128_GCM_SHA256
+Signature Algorithms: RSA+SHA256:rsa_pss_pss_sha256:RSA-PSS+SHA256:ECDSA+SHA256:ed25519:RSA+SHA384:rsa_pss_pss_sha384:RSA-PSS+SHA384:ECDSA+SHA384:ed448:RSA+SHA512:rsa_pss_pss_sha512:RSA-PSS+SHA512:ECDSA+SHA512:RSA+SHA1:ECDSA+SHA1
+Shared Signature Algorithms: RSA+SHA256:rsa_pss_pss_sha256:RSA-PSS+SHA256:ECDSA+SHA256:ed25519:RSA+SHA384:rsa_pss_pss_sha384:RSA-PSS+SHA384:ECDSA+SHA384:ed448:RSA+SHA512:rsa_pss_pss_sha512:RSA-PSS+SHA512:ECDSA+SHA512
+Supported groups: secp256r1:secp384r1:secp521r1:x25519:x448:ffdhe2048:ffdhe3072:ffdhe4096:ffdhe6144:ffdhe8192
+Shared groups: secp256r1:secp384r1:secp521r1:x25519:x448:ffdhe2048:ffdhe3072
+---
+New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384
+SSL-Session:
+    Protocol  : TLSv1.3
+    Cipher    : TLS_AES_256_GCM_SHA384
+    Session-ID: 3E741CAB1A8B90A53E63E3578C485A0247762F20766349905A92BAEAB0536D37
+    Session-ID-ctx: 01000000
+    Resumption PSK: 1AD8AB7BC35F74B267B221ECD8C5C1C1C00D5ADD5F7D23EE0341883F1D8E994062793B46900689E6286E41E9D3321F10
+    PSK identity: None
+    PSK identity hint: None
+    SRP username: None
+    Start Time: 1796900355
+    Timeout   : 7200 (sec)
+    Verify return code: 0 (ok)
+    Extended master secret: no
+    Max Early Data: 0
+---
+   0 items in the session cache
+   0 client connects (SSL_connect())
+   0 client renegotiates (SSL_connect())
+   0 client connects that finished
+   1 server accepts (SSL_accept())
+   0 server renegotiates (SSL_accept())
+   1 server accepts that finished
+   0 session cache hits
+   0 session cache misses
+   0 session cache timeouts
+   0 callback cache hits
+   0 cache full overflows (128 allowed)
+---
+no client certificate available
+</pre></BODY></HTML>
+
+- Peer has closed the GnuTLS connection
+--- stderr ---

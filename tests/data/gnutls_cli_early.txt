@@ -1,0 +1,44 @@
+Processed 0 CA certificate(s).
+Resolving '127.0.0.1:20516'...
+Connecting to '127.0.0.1:20516'...
+- Certificate type: X.509
+- Got a certificate list of 1 certificates.
+- Certificate[0] info:
+ - subject `CN=localhost', issuer `CN=TestCA', serial 0x559b1f2363d5f4a5f35ff1f7640ab59ebe08a109, RSA key 2048 bits, signed using ECDSA-SHA256, activated `2026-12-10 10:54:26 UTC', expires `2026-12-12 10:54:26 UTC', pin-sha256="PVn+BzzDhduTZg5+d7nqu48eTCzTyMZMTIeQLGvPH50="
+	Public Key ID:
+		sha1:66eb0fd95e08a8def1eecef839896a0e91b7ab9f
+		sha256:3d59fe073cc385db93660e7e77b9eabb8f1e4c2cd3c8c64c4c87902c6bcf1f9d
+	Public Key PIN:
+		pin-sha256:PVn+BzzDhduTZg5+d7nqu48eTCzTyMZMTIeQLGvPH50=
+
+
+-----BEGIN CERTIFICATE-----
+MIICUDCCAfagAwIBAgIUVZsfI2PV9KXzX/H3ZAq1nr4IoQkwCgYIKoZIzj0EAwIw
+ETEPMA0GA1UEAwwGVGVzdENBMB4XDTI2MTIxMDEwNTQyNloXDTI2MTIxMjEwNTQy
+NlowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A
+MIIBCgKCAQEAy8i+ukQLPFoEkPKJ4/mCbQzGgGkfnnenEkJClQceEshJifcHKVcf
+YkU9yKKBWBSeZmRKTf29vJOIVqeKw6t5xm2IgW/8S/9VEWfSS8OpUsbqQqPwsHPT
+gj6uCMJsy+kwK5G5glnpoRCdKNcgxipcGlb2wxk1yGkKmzPF0ZUuv0LY+/s3vTdO
+crU8oJzC1iKJFTTihWLrSPsr5EfcaTwrcpdXR5NMi5ZFIiLCtkbI7dGcA02GJp0P
+f5i/P7VHUFnjitWkECF5BzWwgqRQZvQeh3l/AU4fYjNkg/KpLjDZX9O43ERfQY+C
+i6noqj7X4L8QRj6Tn6WTtjIIW4f2QXNwswIDAQABo14wXDAaBgNVHREEEzARggls
+b2NhbGhvc3SHBH8AAAEwHQYDVR0OBBYEFD5imm6VO1VL+JaXZM6HZwtSfsxpMB8G
+A1UdIwQYMBaAFMQXMXmcxunkMMQiSznLjahmzs2EMAoGCCqGSM49BAMCA0gAMEUC
+IHAm8yNkKojxaYlbGa8Uoe4uUs4b+KcSO5z2UIa6T/LhAiEAklo+hDVlet5symCs
+rFuvFBQwYZdW1FD9lhwzUBiy87w=
+-----END CERTIFICATE-----
+
+- Status: The certificate is NOT trusted. The certificate issuer is unknown. 
+*** PKI verification of server certificate failed...
+- Description: (TLS1.3-X.509)-(ECDHE-SECP256R1)-(RSA-PSS-RSAE-SHA256)-(AES-256-GCM)
+- Session ID: 9D:87:C6:8B:AB:71:DC:9F:8F:30:8D:7F:8E:9C:75:1B:45:6F:2B:07:2B:7C:68:09:53:4E:BA:B5:20:39:92:95
+- Options:
+- Handshake was completed
+- Disconnecting
+
+
+- Connecting again- trying to resume previous session
+Resolving '127.0.0.1:20516'...
+Connecting to '127.0.0.1:20516'...
+--- stderr ---
+error sending early data

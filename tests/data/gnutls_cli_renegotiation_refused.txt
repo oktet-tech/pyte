@@ -1,0 +1,71 @@
+Processed 0 CA certificate(s).
+Resolving '127.0.0.1:20721'...
+Connecting to '127.0.0.1:20721'...
+- Certificate type: X.509
+- Got a certificate list of 1 certificates.
+- Certificate[0] info:
+ - subject `CN=localhost', issuer `CN=localhost', serial 0x13a4a1ce6167887cefa700f3214cb52a5d8dfe22, EC/ECDSA key 256 bits, signed using ECDSA-SHA256, activated `2026-12-10 17:26:39 UTC', expires `2026-12-11 17:26:39 UTC', pin-sha256="64Bwi8q+5OiO5tkAdnW52MnY9yKeOfSZ5Rjo3uPSJO4="
+	Public Key ID:
+		sha1:9a70579e7f08d36d7a685c25c44a08c61e1ecfa0
+		sha256:eb80708bcabee4e88ee6d9007675b9d8c9d8f7229e39f499e518e8dee3d224ee
+	Public Key PIN:
+		pin-sha256:64Bwi8q+5OiO5tkAdnW52MnY9yKeOfSZ5Rjo3uPSJO4=
+
+
+-----BEGIN CERTIFICATE-----
+MIIBfjCCASOgAwIBAgIUE6ShzmFniHzvpwDzIUy1Kl2N/iIwCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxMDE3MjYzOVoXDTI2MTIxMTE3
+MjYzOVowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D
+AQcDQgAEIV49kWEEtZmTQ+NHGLHPkFkliOFN+g6bSU+Nh5uO2BPPN5vw6kxrM3Xn
+Q9zYSZ8gL8A0QBXHqZoJ8Q0rPu5KLaNTMFEwHQYDVR0OBBYEFJmSf3PEPNjmzfVn
+yjsXofdXz3nxMB8GA1UdIwQYMBaAFJmSf3PEPNjmzfVnyjsXofdXz3nxMA8GA1Ud
+EwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhAKyBJb2A5IV8zxUvFIhhcncH
+MbXBAF/gl7kF7yWU94wsAiEA3RZicuuih78jN9NDYqCG0tfglx2fzUirY1OofzeG
+Kew=
+-----END CERTIFICATE-----
+
+- Status: The certificate is NOT trusted. The certificate issuer is unknown. The name in the certificate does not match the expected. 
+*** PKI verification of server certificate failed...
+- Description: (TLS1.2-X.509)-(ECDHE-X25519)-(ECDSA-SHA256)-(AES-256-GCM)
+- Session ID: F0:BA:F3:24:56:E7:64:EE:BC:85:23:A5:85:CA:74:FF:BC:F0:B9:40:F9:C9:2C:F1:CB:3B:9D:52:5A:A6:A0:2E
+- Options: extended master secret, safe renegotiation,
+- Handshake was completed
+
+- Simple Client Mode:
+
+*** Received alert [100]: No renegotiation is allowed
+*** Received alert [100]: No renegotiation is allowed
+*** Received alert [100]: No renegotiation is allowed
+*** Received alert [100]: No renegotiation is allowed
+*** Received alert [100]: No renegotiation is allowed
+*** Received alert [100]: No renegotiation is allowed
+*** Received alert [100]: No renegotiation is allowed
+*** Received alert [100]: No renegotiation is allowed
+*** Received alert [100]: No renegotiation is allowed
+*** Received alert [100]: No renegotiation is allowed
+*** Received alert [100]: No renegotiation is allowed
+*** Received alert [100]: No renegotiation is allowed
+*** Received alert [100]: No renegotiation is allowed
+*** Received alert [100]: No renegotiation is allowed
+*** Received alert [100]: No renegotiation is allowed
+*** Received alert [100]: No renegotiation is allowed
+--- stderr ---
+*** Non fatal error: A TLS warning alert has been received.
+*** Non fatal error: A TLS warning alert has been received.
+*** Non fatal error: A TLS warning alert has been received.
+*** Non fatal error: A TLS warning alert has been received.
+*** Non fatal error: A TLS warning alert has been received.
+*** Non fatal error: A TLS warning alert has been received.
+*** Non fatal error: A TLS warning alert has been received.
+*** Non fatal error: A TLS warning alert has been received.
+*** Non fatal error: A TLS warning alert has been received.
+*** Non fatal error: A TLS warning alert has been received.
+*** Non fatal error: A TLS warning alert has been received.
+*** Non fatal error: A TLS warning alert has been received.
+*** Non fatal error: A TLS warning alert has been received.
+*** Non fatal error: A TLS warning alert has been received.
+*** Non fatal error: A TLS warning alert has been received.
+*** Non fatal error: A TLS warning alert has been received.
+*** Fatal error: GnuTLS internal error.
+*** ReHandshake has failed
+GnuTLS error: GnuTLS internal error.

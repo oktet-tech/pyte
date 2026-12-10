@@ -1,0 +1,32 @@
+Processed 0 CA certificate(s).
+Resolving '127.0.0.1:21051'...
+Connecting to '127.0.0.1:21051'...
+- Certificate type: X.509
+- Got a certificate list of 1 certificates.
+- Certificate[0] info:
+ - subject `CN=localhost', issuer `CN=localhost', serial 0x7f654de78baf0b606a1b44654626600253627351, EC/ECDSA key 256 bits, signed using ECDSA-SHA256, activated `2026-12-10 19:39:50 UTC', expires `2026-12-12 19:39:50 UTC', pin-sha256="HmeVrR1wRDCy9sePu7b9qSxeuFOdoK9fF3puJs5YYXo="
+	Public Key ID:
+		sha1:224ca1f4569bda2d52f5cc29a78cd19e14dbaa07
+		sha256:1e6795ad1d704430b2f6c78fbbb6fda92c5eb8539da0af5f177a6e26ce58617a
+	Public Key PIN:
+		pin-sha256:HmeVrR1wRDCy9sePu7b9qSxeuFOdoK9fF3puJs5YYXo=
+
+
+-----BEGIN CERTIFICATE-----
+MIIBfTCCASOgAwIBAgIUf2VN54uvC2BqG0RlRiZgAlNic1EwCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxMDE5Mzk1MFoXDTI2MTIxMjE5
+Mzk1MFowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D
+AQcDQgAENOBYBuh45uYiL/z8/6eylX/FY8jgQxXlXoS15CgAVW5VWP01j1N9nmWM
+899r9E9g1SMHSDitG/CfszZQUNFoI6NTMFEwHQYDVR0OBBYEFDFGjhtF4kluui4b
+KZOckgZ1Qr9/MB8GA1UdIwQYMBaAFDFGjhtF4kluui4bKZOckgZ1Qr9/MA8GA1Ud
+EwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSAAwRQIhAJPl4h8/jJ6fsRGFpACBnwic
+LCY9CcYUVTqWC9mW7qMjAiAqxPke7AAYhzRjgefgYb5Kkxdsuf3PvwZM5gWuVmHx
+JQ==
+-----END CERTIFICATE-----
+
+- Status: The certificate is NOT trusted. The certificate issuer is unknown. The name in the certificate does not match the expected. 
+*** PKI verification of server certificate failed...
+- Description: (TLS1.3-X.509)-(ECDHE-X25519)-(ECDSA-SECP256R1-SHA256)-(AES-256-GCM)
+- Session ID: 3B:88:9C:2E:25:DC:D1:26:56:3F:F2:C1:2C:B7:88:A5:1E:BF:20:AD:58:B1:AB:33:F9:E8:35:C1:98:2E:EF:9B
+- Options:
+--- stderr ---

@@ -1,0 +1,122 @@
+Processed 0 CA certificate(s).
+Resolving '127.0.0.1:4433'...
+Connecting to '127.0.0.1:4433'...
+- Certificate type: X.509
+- Got a certificate list of 1 certificates.
+- Certificate[0] info:
+ - subject `CN=t', issuer `CN=t', serial 0x467f3b7cf906b92709a4d5a69f0b83932b202157, EC/ECDSA key 256 bits, signed using ECDSA-SHA256, activated `2026-12-09 21:08:32 UTC', expires `2026-12-11 21:08:32 UTC', pin-sha256="nW0ZjavjEVpJxXCN7LVzq5gnkjPirNOvopFdyjxHipM="
+	Public Key ID:
+		sha1:547c450ce1475b1fb0df24902b56698f964a8171
+		sha256:9d6d198dabe3115a49c5708decb573ab98279233e2acd3afa2915dca3c478a93
+	Public Key PIN:
+		pin-sha256:nW0ZjavjEVpJxXCN7LVzq5gnkjPirNOvopFdyjxHipM=
+
+
+-----BEGIN CERTIFICATE-----
+MIIBbTCCAROgAwIBAgIURn87fPkGuScJpNWmnwuDkysgIVcwCgYIKoZIzj0EAwIw
+DDEKMAgGA1UEAwwBdDAeFw0yNjEyMDkyMTA4MzJaFw0yNjEyMTEyMTA4MzJaMAwx
+CjAIBgNVBAMMAXQwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQyjT9NjjO7Ms+f
+6yBLPCeySY5ubVgkTATj87ywiHGZUga1VtUzsLCyLN50K0NG0pOS3kEQ7ElUqLXz
+Xxx0uYaeo1MwUTAdBgNVHQ4EFgQUxkirluVD0V25lOMb8GsP0/AaxMMwHwYDVR0j
+BBgwFoAUxkirluVD0V25lOMb8GsP0/AaxMMwDwYDVR0TAQH/BAUwAwEB/zAKBggq
+hkjOPQQDAgNIADBFAiEAoiLHhOG5ck9dZjbGeCv5MBOewLQMtL9AcCo2bwszSBoC
+IAPS9+AFAtBhVhGt7A/v15iak6ITT1JdwT+bjTKCe0Yp
+-----END CERTIFICATE-----
+
+- Status: The certificate is NOT trusted. The certificate issuer is unknown. The name in the certificate does not match the expected. 
+*** PKI verification of server certificate failed...
+- Description: (TLS1.3-X.509)-(ECDHE-SECP256R1)-(ECDSA-SECP256R1-SHA256)-(AES-256-GCM)
+- Session ID: 58:DA:98:00:9B:1B:1C:02:17:5B:6E:1E:6A:6B:98:8B:CD:15:7D:95:E5:32:C3:05:6B:0C:24:8E:23:7C:77:CE
+- Options:
+- Handshake was completed
+
+- Simple Client Mode:
+
+HTTP/1.0 200 ok
+Content-type: text/html
+
+<HTML><BODY BGCOLOR="#ffffff">
+<pre>
+
+s_server -accept 127.0.0.1:4433 -cert c -key k -www 
+This TLS version forbids renegotiation.
+Ciphers supported in s_server binary
+TLSv1.3    :TLS_AES_256_GCM_SHA384    TLSv1.3    :TLS_CHACHA20_POLY1305_SHA256 
+TLSv1.3    :TLS_AES_128_GCM_SHA256    TLSv1.2    :ECDHE-ECDSA-AES256-GCM-SHA384 
+TLSv1.2    :ECDHE-RSA-AES256-GCM-SHA384 TLSv1.2    :DHE-RSA-AES256-GCM-SHA384 
+TLSv1.2    :ECDHE-ECDSA-CHACHA20-POLY1305 TLSv1.2    :ECDHE-RSA-CHACHA20-POLY1305 
+TLSv1.2    :DHE-RSA-CHACHA20-POLY1305 TLSv1.2    :ECDHE-ECDSA-AES128-GCM-SHA256 
+TLSv1.2    :ECDHE-RSA-AES128-GCM-SHA256 TLSv1.2    :DHE-RSA-AES128-GCM-SHA256 
+TLSv1.2    :ECDHE-ECDSA-AES256-SHA384 TLSv1.2    :ECDHE-RSA-AES256-SHA384   
+TLSv1.2    :DHE-RSA-AES256-SHA256     TLSv1.2    :ECDHE-ECDSA-AES128-SHA256 
+TLSv1.2    :ECDHE-RSA-AES128-SHA256   TLSv1.2    :DHE-RSA-AES128-SHA256     
+TLSv1.0    :ECDHE-ECDSA-AES256-SHA    TLSv1.0    :ECDHE-RSA-AES256-SHA      
+SSLv3      :DHE-RSA-AES256-SHA        TLSv1.0    :ECDHE-ECDSA-AES128-SHA    
+TLSv1.0    :ECDHE-RSA-AES128-SHA      SSLv3      :DHE-RSA-AES128-SHA        
+TLSv1.2    :RSA-PSK-AES256-GCM-SHA384 TLSv1.2    :DHE-PSK-AES256-GCM-SHA384 
+TLSv1.2    :RSA-PSK-CHACHA20-POLY1305 TLSv1.2    :DHE-PSK-CHACHA20-POLY1305 
+TLSv1.2    :ECDHE-PSK-CHACHA20-POLY1305 TLSv1.2    :AES256-GCM-SHA384         
+TLSv1.2    :PSK-AES256-GCM-SHA384     TLSv1.2    :PSK-CHACHA20-POLY1305     
+TLSv1.2    :RSA-PSK-AES128-GCM-SHA256 TLSv1.2    :DHE-PSK-AES128-GCM-SHA256 
+TLSv1.2    :AES128-GCM-SHA256         TLSv1.2    :PSK-AES128-GCM-SHA256     
+TLSv1.2    :AES256-SHA256             TLSv1.2    :AES128-SHA256             
+TLSv1.0    :ECDHE-PSK-AES256-CBC-SHA384 TLSv1.0    :ECDHE-PSK-AES256-CBC-SHA  
+SSLv3      :SRP-RSA-AES-256-CBC-SHA   SSLv3      :SRP-AES-256-CBC-SHA       
+TLSv1.0    :RSA-PSK-AES256-CBC-SHA384 TLSv1.0    :DHE-PSK-AES256-CBC-SHA384 
+SSLv3      :RSA-PSK-AES256-CBC-SHA    SSLv3      :DHE-PSK-AES256-CBC-SHA    
+SSLv3      :AES256-SHA                TLSv1.0    :PSK-AES256-CBC-SHA384     
+SSLv3      :PSK-AES256-CBC-SHA        TLSv1.0    :ECDHE-PSK-AES128-CBC-SHA256 
+TLSv1.0    :ECDHE-PSK-AES128-CBC-SHA  SSLv3      :SRP-RSA-AES-128-CBC-SHA   
+SSLv3      :SRP-AES-128-CBC-SHA       TLSv1.0    :RSA-PSK-AES128-CBC-SHA256 
+TLSv1.0    :DHE-PSK-AES128-CBC-SHA256 SSLv3      :RSA-PSK-AES128-CBC-SHA    
+SSLv3      :DHE-PSK-AES128-CBC-SHA    SSLv3      :AES128-SHA                
+TLSv1.0    :PSK-AES128-CBC-SHA256     SSLv3      :PSK-AES128-CBC-SHA        
+---
+Ciphers common between both SSL end points:
+TLS_AES_256_GCM_SHA384     TLS_CHACHA20_POLY1305_SHA256 TLS_AES_128_GCM_SHA256    
+ECDHE-ECDSA-AES256-GCM-SHA384 ECDHE-ECDSA-CHACHA20-POLY1305 ECDHE-ECDSA-AES256-SHA    
+ECDHE-ECDSA-AES128-GCM-SHA256 ECDHE-ECDSA-AES128-SHA     ECDHE-RSA-AES256-GCM-SHA384
+ECDHE-RSA-CHACHA20-POLY1305 ECDHE-RSA-AES256-SHA       ECDHE-RSA-AES128-GCM-SHA256
+ECDHE-RSA-AES128-SHA       AES256-GCM-SHA384          AES256-SHA                
+AES128-GCM-SHA256          AES128-SHA                 DHE-RSA-AES256-GCM-SHA384 
+DHE-RSA-CHACHA20-POLY1305  DHE-RSA-AES256-SHA         DHE-RSA-AES128-GCM-SHA256 
+DHE-RSA-AES128-SHA
+Signature Algorithms: RSA+SHA256:rsa_pss_pss_sha256:RSA-PSS+SHA256:ECDSA+SHA256:ed25519:RSA+SHA384:rsa_pss_pss_sha384:RSA-PSS+SHA384:ECDSA+SHA384:ed448:RSA+SHA512:rsa_pss_pss_sha512:RSA-PSS+SHA512:ECDSA+SHA512:RSA+SHA1:ECDSA+SHA1
+Shared Signature Algorithms: RSA+SHA256:rsa_pss_pss_sha256:RSA-PSS+SHA256:ECDSA+SHA256:ed25519:RSA+SHA384:rsa_pss_pss_sha384:RSA-PSS+SHA384:ECDSA+SHA384:ed448:RSA+SHA512:rsa_pss_pss_sha512:RSA-PSS+SHA512:ECDSA+SHA512
+Supported groups: secp256r1:secp384r1:secp521r1:x25519:x448:ffdhe2048:ffdhe3072:ffdhe4096:ffdhe6144:ffdhe8192
+Shared groups: secp256r1:secp384r1:secp521r1:x25519:x448:ffdhe2048:ffdhe3072
+---
+New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384
+SSL-Session:
+    Protocol  : TLSv1.3
+    Cipher    : TLS_AES_256_GCM_SHA384
+    Session-ID: 41250BD1D81925D1C85BDE2B5A7E792357E7093C422C177004ACCB21033F0A01
+    Session-ID-ctx: 01000000
+    Resumption PSK: 07F2A17DE9F56E1DFABBE86B3BAED18ED1886A104D8966B2573CF727B409B35A28C7549B256A306C6244F6E2D63936B1
+    PSK identity: None
+    PSK identity hint: None
+    SRP username: None
+    Start Time: 1796850514
+    Timeout   : 7200 (sec)
+    Verify return code: 0 (ok)
+    Extended master secret: no
+    Max Early Data: 0
+---
+   0 items in the session cache
+   0 client connects (SSL_connect())
+   0 client renegotiates (SSL_connect())
+   0 client connects that finished
+   1 server accepts (SSL_accept())
+   0 server renegotiates (SSL_accept())
+   1 server accepts that finished
+   0 session cache hits
+   0 session cache misses
+   0 session cache timeouts
+   0 callback cache hits
+   0 cache full overflows (128 allowed)
+---
+no client certificate available
+</pre></BODY></HTML>
+
+- Peer has closed the GnuTLS connection
+--- stderr ---

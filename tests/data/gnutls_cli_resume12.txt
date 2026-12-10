@@ -1,0 +1,123 @@
+Processed 0 CA certificate(s).
+Resolving '127.0.0.1:20502'...
+Connecting to '127.0.0.1:20502'...
+- Certificate type: X.509
+- Got a certificate list of 1 certificates.
+- Certificate[0] info:
+ - subject `CN=localhost', issuer `CN=TestCA', serial 0x559b1f2363d5f4a5f35ff1f7640ab59ebe08a109, RSA key 2048 bits, signed using ECDSA-SHA256, activated `2026-12-10 10:54:26 UTC', expires `2026-12-12 10:54:26 UTC', pin-sha256="PVn+BzzDhduTZg5+d7nqu48eTCzTyMZMTIeQLGvPH50="
+	Public Key ID:
+		sha1:66eb0fd95e08a8def1eecef839896a0e91b7ab9f
+		sha256:3d59fe073cc385db93660e7e77b9eabb8f1e4c2cd3c8c64c4c87902c6bcf1f9d
+	Public Key PIN:
+		pin-sha256:PVn+BzzDhduTZg5+d7nqu48eTCzTyMZMTIeQLGvPH50=
+
+
+-----BEGIN CERTIFICATE-----
+MIICUDCCAfagAwIBAgIUVZsfI2PV9KXzX/H3ZAq1nr4IoQkwCgYIKoZIzj0EAwIw
+ETEPMA0GA1UEAwwGVGVzdENBMB4XDTI2MTIxMDEwNTQyNloXDTI2MTIxMjEwNTQy
+NlowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A
+MIIBCgKCAQEAy8i+ukQLPFoEkPKJ4/mCbQzGgGkfnnenEkJClQceEshJifcHKVcf
+YkU9yKKBWBSeZmRKTf29vJOIVqeKw6t5xm2IgW/8S/9VEWfSS8OpUsbqQqPwsHPT
+gj6uCMJsy+kwK5G5glnpoRCdKNcgxipcGlb2wxk1yGkKmzPF0ZUuv0LY+/s3vTdO
+crU8oJzC1iKJFTTihWLrSPsr5EfcaTwrcpdXR5NMi5ZFIiLCtkbI7dGcA02GJp0P
+f5i/P7VHUFnjitWkECF5BzWwgqRQZvQeh3l/AU4fYjNkg/KpLjDZX9O43ERfQY+C
+i6noqj7X4L8QRj6Tn6WTtjIIW4f2QXNwswIDAQABo14wXDAaBgNVHREEEzARggls
+b2NhbGhvc3SHBH8AAAEwHQYDVR0OBBYEFD5imm6VO1VL+JaXZM6HZwtSfsxpMB8G
+A1UdIwQYMBaAFMQXMXmcxunkMMQiSznLjahmzs2EMAoGCCqGSM49BAMCA0gAMEUC
+IHAm8yNkKojxaYlbGa8Uoe4uUs4b+KcSO5z2UIa6T/LhAiEAklo+hDVlet5symCs
+rFuvFBQwYZdW1FD9lhwzUBiy87w=
+-----END CERTIFICATE-----
+
+- Status: The certificate is NOT trusted. The certificate issuer is unknown. 
+*** PKI verification of server certificate failed...
+- Description: (TLS1.2-X.509)-(ECDHE-SECP256R1)-(RSA-SHA256)-(AES-256-GCM)
+- Session ID: 75:3E:48:2A:63:70:50:22:61:49:0F:A5:3E:62:E2:C4:5D:80:44:00:70:9B:49:C5:3F:C2:D4:3A:6C:05:7D:52
+- Options: extended master secret, safe renegotiation,
+- Handshake was completed
+- Disconnecting
+
+
+- Connecting again- trying to resume previous session
+Resolving '127.0.0.1:20502'...
+Connecting to '127.0.0.1:20502'...
+- Description: (TLS1.2-X.509)-(ECDHE-SECP256R1)-(AES-256-GCM)
+- Session ID: 75:3E:48:2A:63:70:50:22:61:49:0F:A5:3E:62:E2:C4:5D:80:44:00:70:9B:49:C5:3F:C2:D4:3A:6C:05:7D:52
+- Options: extended master secret, safe renegotiation,
+- Resume Handshake was completed
+*** This is a resumed session
+
+- Simple Client Mode:
+
+HTTP/1.0 200 ok
+Content-type: text/html
+
+<HTML><BODY BGCOLOR="#ffffff">
+<pre>
+
+s_server -accept 127.0.0.1:20502 -www -cert rsa.crt -key rsa.key 
+Secure Renegotiation IS supported
+Ciphers supported in s_server binary
+TLSv1.3    :TLS_AES_256_GCM_SHA384    TLSv1.3    :TLS_CHACHA20_POLY1305_SHA256 
+TLSv1.3    :TLS_AES_128_GCM_SHA256    TLSv1.2    :ECDHE-ECDSA-AES256-GCM-SHA384 
+TLSv1.2    :ECDHE-RSA-AES256-GCM-SHA384 TLSv1.2    :DHE-RSA-AES256-GCM-SHA384 
+TLSv1.2    :ECDHE-ECDSA-CHACHA20-POLY1305 TLSv1.2    :ECDHE-RSA-CHACHA20-POLY1305 
+TLSv1.2    :DHE-RSA-CHACHA20-POLY1305 TLSv1.2    :ECDHE-ECDSA-AES128-GCM-SHA256 
+TLSv1.2    :ECDHE-RSA-AES128-GCM-SHA256 TLSv1.2    :DHE-RSA-AES128-GCM-SHA256 
+TLSv1.2    :ECDHE-ECDSA-AES256-SHA384 TLSv1.2    :ECDHE-RSA-AES256-SHA384   
+TLSv1.2    :DHE-RSA-AES256-SHA256     TLSv1.2    :ECDHE-ECDSA-AES128-SHA256 
+TLSv1.2    :ECDHE-RSA-AES128-SHA256   TLSv1.2    :DHE-RSA-AES128-SHA256     
+TLSv1.0    :ECDHE-ECDSA-AES256-SHA    TLSv1.0    :ECDHE-RSA-AES256-SHA      
+SSLv3      :DHE-RSA-AES256-SHA        TLSv1.0    :ECDHE-ECDSA-AES128-SHA    
+TLSv1.0    :ECDHE-RSA-AES128-SHA      SSLv3      :DHE-RSA-AES128-SHA        
+TLSv1.2    :RSA-PSK-AES256-GCM-SHA384 TLSv1.2    :DHE-PSK-AES256-GCM-SHA384 
+TLSv1.2    :RSA-PSK-CHACHA20-POLY1305 TLSv1.2    :DHE-PSK-CHACHA20-POLY1305 
+TLSv1.2    :ECDHE-PSK-CHACHA20-POLY1305 TLSv1.2    :AES256-GCM-SHA384         
+TLSv1.2    :PSK-AES256-GCM-SHA384     TLSv1.2    :PSK-CHACHA20-POLY1305     
+TLSv1.2    :RSA-PSK-AES128-GCM-SHA256 TLSv1.2    :DHE-PSK-AES128-GCM-SHA256 
+TLSv1.2    :AES128-GCM-SHA256         TLSv1.2    :PSK-AES128-GCM-SHA256     
+TLSv1.2    :AES256-SHA256             TLSv1.2    :AES128-SHA256             
+TLSv1.0    :ECDHE-PSK-AES256-CBC-SHA384 TLSv1.0    :ECDHE-PSK-AES256-CBC-SHA  
+SSLv3      :SRP-RSA-AES-256-CBC-SHA   SSLv3      :SRP-AES-256-CBC-SHA       
+TLSv1.0    :RSA-PSK-AES256-CBC-SHA384 TLSv1.0    :DHE-PSK-AES256-CBC-SHA384 
+SSLv3      :RSA-PSK-AES256-CBC-SHA    SSLv3      :DHE-PSK-AES256-CBC-SHA    
+SSLv3      :AES256-SHA                TLSv1.0    :PSK-AES256-CBC-SHA384     
+SSLv3      :PSK-AES256-CBC-SHA        TLSv1.0    :ECDHE-PSK-AES128-CBC-SHA256 
+TLSv1.0    :ECDHE-PSK-AES128-CBC-SHA  SSLv3      :SRP-RSA-AES-128-CBC-SHA   
+SSLv3      :SRP-AES-128-CBC-SHA       TLSv1.0    :RSA-PSK-AES128-CBC-SHA256 
+TLSv1.0    :DHE-PSK-AES128-CBC-SHA256 SSLv3      :RSA-PSK-AES128-CBC-SHA    
+SSLv3      :DHE-PSK-AES128-CBC-SHA    SSLv3      :AES128-SHA                
+TLSv1.0    :PSK-AES128-CBC-SHA256     SSLv3      :PSK-AES128-CBC-SHA        
+---
+Reused, TLSv1.2, Cipher is ECDHE-RSA-AES256-GCM-SHA384
+SSL-Session:
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-RSA-AES256-GCM-SHA384
+    Session-ID: 753E482A6370502261490FA53E62E2C45D804400709B49C53FC2D43A6C057D52
+    Session-ID-ctx: 01000000
+    Master-Key: 0F03CC92BC961D994FBF0CE5C3ACAD58B25F2A86084C1145C5F2EBB986E107FC526F2AE249F6108137320D9CA58B76F5
+    PSK identity: None
+    PSK identity hint: None
+    SRP username: None
+    Start Time: 1796900175
+    Timeout   : 7200 (sec)
+    Verify return code: 0 (ok)
+    Extended master secret: yes
+---
+   0 items in the session cache
+   0 client connects (SSL_connect())
+   0 client renegotiates (SSL_connect())
+   0 client connects that finished
+   2 server accepts (SSL_accept())
+   0 server renegotiates (SSL_accept())
+   2 server accepts that finished
+   1 session cache hits
+   0 session cache misses
+   0 session cache timeouts
+   0 callback cache hits
+   0 cache full overflows (128 allowed)
+---
+no client certificate available
+</pre></BODY></HTML>
+
+- Peer has closed the GnuTLS connection
+--- stderr ---

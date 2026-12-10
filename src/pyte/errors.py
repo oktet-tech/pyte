@@ -218,6 +218,12 @@ class OpensslError(ToolError):
     stderr_tail: str = ""
 
 
+class GnutlsError(ToolError):
+    """pyte.tools.gnutls: the gnutls tool failed (a refused TLS
+    session is a result, not this error).
+    """
+
+
 class RcfError(TeError):
     """RCF request failed."""
 

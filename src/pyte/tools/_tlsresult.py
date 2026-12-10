@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Konstantin Ushakov
 """pyte.tools._tlsresult — what a TLS client run reports, tool-neutral.
 
-Shared by the TLS client wrappers so a test reads one result
+Shared by the openssl and gnutls wrappers so a test reads one result
 shape whichever client made the connection.
 """
 from __future__ import annotations
