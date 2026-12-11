@@ -151,13 +151,25 @@ class ClientHandle(_tool.ToolHandle):
 
     *answered* is the filter of the line that ends the server's answer
     (:func:`run_client`'s *end*), or None.
+
+    A client run with ``hold`` writes nothing at launch: the session is
+    kept open until the test calls :meth:`release`, and
+    :meth:`handshake_over` says when the handshake is done.  *up* is
+    the filter of the line that ends it, *release_with* what writes the
+    request (both set by :func:`run_client` for a held run).
     """
 
     def __init__(self, job, stdout_filter, stderr_filter,
-                 timeout: float = 15.0, answered=None):
+                 timeout: float = 15.0, answered=None, up=None,
+                 release_with=None):
         super().__init__(job, stdout_filter)
         self._stderr_filter = stderr_filter
         self._answered = answered
+        self._up = up
+        self._release_with = release_with
+        self._released = release_with is None
+        self._handshake: bool | None = None
+        self._handshake_timeout = timeout
         self.default_timeout = timeout
         self._rc: int | None = None
         self._timed_out = False
@@ -178,12 +190,51 @@ class ClientHandle(_tool.ToolHandle):
         """
         if self._report is not None:
             return self._report
+        if not self._released:
+            raise RuntimeError(f"{self.tool} holds its request: call "
+                               "release() before wait()")
         timeout = self._resolve_timeout(timeout)
         start = time.monotonic()
         self._await_end(timeout)
         raw = self._read_output(self._remaining(timeout, start))
         self._report = self._parse(raw)
         return self._report
+
+    def handshake_over(self, timeout: float | None = None) -> bool:
+        """Wait for the line the tool prints once its handshake is over.
+
+        False, said in the log, when the tool ended first or printed
+        none within *timeout* (the run's time limit when None).  Only a
+        run with ``hold`` or ``commands`` has the line to wait for
+        (anything else is a RuntimeError).  The answer is kept: asked
+        again, it is the same, and :meth:`release` of a run with
+        commands does not wait a second time.
+        """
+        return self._handshake_line(timeout, "No handshake line from")
+
+    def _handshake_line(self, timeout, what: str) -> bool:
+        if self._up is None:
+            raise RuntimeError(f"{self.tool} was run without hold or "
+                               "commands: it has no handshake line to "
+                               "wait for")
+        if self._handshake is None:
+            self._handshake = _handshake_over(
+                self._up, self.tool,
+                self._handshake_timeout if timeout is None else timeout,
+                what=what)
+        return self._handshake
+
+    def release(self) -> None:
+        """Write the held request (after the commands, if any), as a
+        run that was not held does.  Once only: a second call is a
+        RuntimeError."""
+        if self._release_with is None:
+            raise RuntimeError(f"{self.tool} was not run with hold")
+        if self._released:
+            raise RuntimeError(f"{self.tool} has released its request "
+                               "already")
+        self._released = True
+        self._release_with(self)
 
     def _await_end(self, timeout) -> None:
         """Wait for the client to end within *timeout*, closing its input
@@ -306,9 +357,21 @@ def run_client(pco: RpcServer, program: str, opts, handle_cls,
     line in time, is written nothing more: what it printed is the
     reading.  The wait counts in the run's time limit: the handle's
     default timeout is what is left of it (at least a second).
+
+    With ``opts.hold`` nothing is written at launch: the session is
+    kept open while the test does something else (a good session beside
+    a bad one), until :meth:`ClientHandle.release` writes the commands
+    and the request as above; :meth:`ClientHandle.handshake_over` says
+    when the handshake is done, and ``wait()`` before ``release()`` is a
+    RuntimeError.  Held with early data is a ValueError (the data goes
+    at launch).
     """
-    if commands and ready is None:
-        raise ValueError("commands need the line that ends the handshake")
+    hold = getattr(opts, "hold", False)
+    if (commands or hold) and ready is None:
+        raise ValueError("commands and hold need the line that ends the "
+                         "handshake")
+    if hold and opts.early_data:
+        raise ValueError("hold cannot be used with early data")
 
     def _setup(job):
         _ = job.stdin  # allocate the input channel before the job starts
@@ -318,43 +381,52 @@ def run_client(pco: RpcServer, program: str, opts, handle_cls,
                                        readable=True)
         up = job.stdout.attach_filter(name=f"{program}_handshake",
                                       readable=True, regex=ready) \
-            if commands else None
+            if commands or hold else None
         answered = job.stdout.attach_filter(name=f"{program}_answered",
                                             readable=True, regex=opts.end) \
             if opts.end else None
         return out, err, up, answered
 
+    def _write(c):
+        """What the run writes: the request, with the commands before
+        it once the handshake is over."""
+        if not commands:
+            _send_request(job, c.tool, opts.request)
+            return
+        start = time.monotonic()
+        if c._handshake_line(opts.timeout, "No command was sent to"):
+            for command in commands:
+                _send_request(job, c.tool, command)
+                time.sleep(COMMAND_PAUSE)
+            _send_request(job, c.tool, opts.request)
+        c.default_timeout = c._remaining(opts.timeout, start)
+
     argv = [*prefix, program, *opts.argv()]
     job, (out, err, up, answered) = _tool.launch(
         pco, argv[0], argv[1:], setup=_setup, quiet=True)
     with _tool.running(handle_cls(job, out, err, opts.timeout,
-                                  answered=answered)) as c:
-        if not commands:
-            _send_request(job, c.tool, opts.request)
-        else:
-            start = time.monotonic()
-            if _handshake_over(up, c.tool, opts.timeout):
-                for command in commands:
-                    _send_request(job, c.tool, command)
-                    time.sleep(COMMAND_PAUSE)
-                _send_request(job, c.tool, opts.request)
-            c.default_timeout = c._remaining(opts.timeout, start)
+                                  answered=answered, up=up,
+                                  release_with=_write if hold else None)) as c:
+        if not hold:
+            _write(c)
         yield c
 
 
-def _handshake_over(up, tool: str, timeout: float) -> bool:
+def _handshake_over(up, tool: str, timeout: float,
+                    what: str = "No command was sent to") -> bool:
     """Wait for the first line the filter *up* passes: the tool *tool*
-    is past its handshake.  False, said in the log, for an output that
-    ended first or that brought no such line within *timeout*."""
+    is past its handshake.  False, said in the log (starting with
+    *what*), for an output that ended first or that brought no such
+    line within *timeout*."""
     from pyte import log
     try:
         msg = up.receive(timeout=timeout)
     except TeTimeoutError:
-        log.ring(f"No command was sent to {tool}: its handshake was not "
+        log.ring(f"{what} {tool}: its handshake was not "
                  f"over within {timeout} s")
         return False
     if msg.eos:
-        log.ring(f"No command was sent to {tool}: it ended before its "
+        log.ring(f"{what} {tool}: it ended before its "
                  "handshake was over")
         return False
     return True

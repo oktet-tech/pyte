@@ -178,6 +178,11 @@ class ClientOpts:
         In-session commands written before *request*: ``"key_update"``
         (TLS 1.3) and ``"renegotiate"`` (TLS 1.2, a server that allows
         it); any other value is a ValueError.
+    hold:
+        Write nothing at launch: the session is kept open until
+        :meth:`ClientHandle.release` writes the request (and the
+        commands).  For a session that stays up while the test does
+        something else; not with *early_data*.
     request:
         What is written to the session once it is up.
     end:
@@ -208,6 +213,7 @@ class ClientOpts:
     sess_in: str | None = None
     early_data: str | None = None
     commands: tuple[str, ...] = ()
+    hold: bool = False
     request: bytes = b"GET / HTTP/1.0\r\n\r\n"
     end: str | None = None
     timeout: float = 15.0
@@ -430,6 +436,10 @@ def run(pco: RpcServer, opts: ClientOpts):
     ``opts.end`` (its stdin is closed, and it ends the session), or at
     the timeout, when the client is stopped and ``wait()`` still
     returns what it printed (``rc`` None).
+
+    With ``opts.hold`` nothing is written until the handle's
+    ``release()``: the session stays open meanwhile (see
+    :func:`pyte.tools._tlsresult.run_client`).
     """
     return _tlsresult.run_client(pco, "openssl", opts, ClientHandle,
                                  commands=opts.command_writes(),

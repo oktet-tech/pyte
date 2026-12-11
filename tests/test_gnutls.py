@@ -618,3 +618,72 @@ def test_run_stapled_is_a_reading_only_when_status_was_asked(
     with gnutls.run(_Pco(job), ClientOpts(host="h", status=status)) as c:
         res = c.wait()
     assert res.stapled is stapled
+
+
+# -- hold: a client that keeps its request until told ------------------------
+
+
+def test_hold_writes_nothing_at_launch(fake_shim):  # noqa: F811
+    job = _Job(text=_fixture("gnutls_cli_tls13.txt").split("--- stderr ---")[0])
+    with gnutls.run(_Pco(job), ClientOpts(host="h", hold=True)):
+        pass
+    assert job.stdin.sent == []
+    assert [e for e in job.events if e[0] == "send"] == []
+
+
+def test_release_writes_the_request_once(fake_shim):  # noqa: F811
+    job = _Job(text=_fixture("gnutls_cli_tls13.txt").split("--- stderr ---")[0])
+    with gnutls.run(_Pco(job), ClientOpts(host="h", hold=True)) as c:
+        c.release()
+        assert job.stdin.sent == [b"GET / HTTP/1.0\r\n\r\n"]
+        with pytest.raises(RuntimeError, match="released"):
+            c.release()
+        assert c.wait().completed
+    assert job.stdin.sent == [b"GET / HTTP/1.0\r\n\r\n"]
+
+
+def test_release_writes_commands_then_the_request(monkeypatch,
+                                                  fake_shim):  # noqa: F811
+    job = _Job(text=_fixture("gnutls_cli_tls13.txt").split("--- stderr ---")[0])
+    monkeypatch.setattr("pyte.tools._tlsresult.time.sleep",
+                        lambda s: job.events.append(("pause", s)))
+    opts = ClientOpts(host="h", hold=True,
+                      commands=("key_update", "renegotiate"))
+    with gnutls.run(_Pco(job), opts) as c:
+        assert c.handshake_over()
+        assert [e for e in job.events if e[0] == "send"] == []
+        c.release()
+        c.wait()
+    # The handshake line was waited for once, by handshake_over().
+    assert [e for e in job.events if e[0] in ("ready", "send", "pause")] == [
+        ("ready", 15.0), ("send", b'^rekey^\n'), ("pause", 1.0),
+        ("send", b'^renegotiate^\n'), ("pause", 1.0),
+        ("send", b"GET / HTTP/1.0\r\n\r\n")]
+
+
+def test_wait_before_release_raises(fake_shim):  # noqa: F811
+    job = _Job()
+    with gnutls.run(_Pco(job), ClientOpts(host="h", hold=True)) as c:
+        with pytest.raises(RuntimeError, match="release"):
+            c.wait()
+
+
+def test_handshake_over_false_when_the_tool_ended(fake_shim):  # noqa: F811
+    job = _Job(JobStatus(StatusKind.EXITED, 1), ready="ended")
+    with gnutls.run(_Pco(job), ClientOpts(host="h", hold=True)) as c:
+        assert c.handshake_over(timeout=2.0) is False
+        assert c.handshake_over() is False      # kept, not waited again
+        c.release()
+        assert not c.wait().completed
+    assert [e for e in job.events if e[0] == "ready"] == [("ready", 2.0)]
+    said = " ".join(fake_shim.texts(fake_shim.TE_LL_RING))
+    assert "ended before its handshake was over" in said
+
+
+def test_hold_refuses_early_data(fake_shim):  # noqa: F811
+    job = _Job()
+    opts = ClientOpts(host="h", hold=True, early_data="/tmp/e", resume=True)
+    with pytest.raises(ValueError, match="early data"), \
+            gnutls.run(_Pco(job), opts):
+        pass
+    assert not job.started
