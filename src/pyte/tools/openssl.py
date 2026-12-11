@@ -45,8 +45,10 @@ prints when it listens.  The client runs under ``stdbuf -oL``
 (coreutils, needed on the agent): it writes the server's bytes
 unbuffered and its own lines through stdio, so fully buffered, a
 ticket it prints could be split by the page (seen with an RSA client
-certificate's larger tickets).  The key of a self-signed pair is made
-with ``req -quiet``: no progress dots, which were a log line each.
+certificate's larger tickets).  The pairs are made by quiet jobs whose
+output is not logged, so ``req``'s progress dots, a log line each, stay
+out of the log; ``req -quiet``, which would drop them, is OpenSSL 3.5's
+alone and 3.0 refuses it.
 
 result (``_parse``): the first certificate printed outside the stapled
 status (which comes first, with the responder's certificate) is the
@@ -465,7 +467,7 @@ def _selfsigned_argv(dir: str, key_type: str, cn: str,
         raise ValueError(
             f"Unknown key type {key_type!r}; valid: {list(KEY_TYPES)}"
         ) from None
-    return ["req", "-quiet", "-x509", *newkey, "-subj", f"/CN={cn}",
+    return ["req", "-x509", *newkey, "-subj", f"/CN={cn}",
             "-days", "2", "-nodes", "-keyout", f"{dir}/{name or key_type}.key",
             "-out", f"{dir}/{name or key_type}.crt"]
 
@@ -525,10 +527,10 @@ def _stapled_steps(dir: str, key_type: str, cn: str
     stem = f"{dir}/stapled-{key_type}"
     ca = f"{dir}/stapled-ca"
     return [
-        ("openssl", ["req", "-quiet", "-x509", *_NEWKEY["ecdsa-p256"],
+        ("openssl", ["req", "-x509", *_NEWKEY["ecdsa-p256"],
                      "-subj", "/CN=StapleCA", "-days", "2", "-nodes",
                      "-keyout", f"{ca}.key", "-out", f"{ca}.crt"]),
-        ("openssl", ["req", "-quiet", "-new", *newkey, "-subj", f"/CN={cn}",
+        ("openssl", ["req", "-new", *newkey, "-subj", f"/CN={cn}",
                      "-addext", f"subjectAltName={san}", "-nodes",
                      "-keyout", f"{stem}.key", "-out", f"{stem}.csr"]),
         ("openssl", ["x509", "-req", "-in", f"{stem}.csr",

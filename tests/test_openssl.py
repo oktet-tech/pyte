@@ -95,10 +95,13 @@ def test_server_argv_rejects_unknown_max_version():
     ("ed25519", ["-newkey", "ed25519"])])
 def test_selfsigned_argv(key_type, newkey):
     argv = openssl._selfsigned_argv("/t", key_type, "a.example")
-    # -quiet: no progress dots of the key's generation (a thousand
-    # lines of the log for an RSA key, host test).
-    assert argv[:3] == ["req", "-quiet", "-x509"]
-    assert argv[3:3 + len(newkey)] == newkey
+    # No -quiet: it is OpenSSL 3.5's option alone -- 3.0 refuses it
+    # ("Unknown option or message digest: quiet") -- and the job that
+    # runs req is quiet already, so the key's progress dots (a thousand
+    # lines of the log for an RSA key, host test) are not logged.
+    assert argv[:2] == ["req", "-x509"]
+    assert "-quiet" not in argv
+    assert argv[2:2 + len(newkey)] == newkey
     assert argv[-9:] == ["-subj", "/CN=a.example", "-days", "2", "-nodes",
                          "-keyout", f"/t/{key_type}.key",
                          "-out", f"/t/{key_type}.crt"]
@@ -742,7 +745,8 @@ def test_stapled_steps():
     steps = openssl._stapled_steps("/t", "rsa2048", "a.example")
     assert [s[0] for s in steps] == ["openssl"] * 4
     assert [s[1][0] for s in steps] == ["req", "req", "x509", "ocsp"]
-    assert [s[1][1] for s in steps[:2]] == ["-quiet", "-quiet"]
+    # No -quiet in either req: OpenSSL 3.0 refuses it (3.5's alone).
+    assert [s[1][1] for s in steps[:2]] == ["-x509", "-new"]
     csr = steps[1][1]
     assert csr[csr.index("-newkey") + 1] == "rsa:2048"
     assert "subjectAltName=DNS:a.example" in csr
