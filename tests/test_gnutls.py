@@ -687,3 +687,14 @@ def test_hold_refuses_early_data(fake_shim):  # noqa: F811
             gnutls.run(_Pco(job), opts):
         pass
     assert not job.started
+
+
+def test_client_argv_record_options():
+    from pyte.tools.gnutls import ClientOpts
+    argv = ClientOpts(host="h", recordsize=512,
+                      post_handshake_auth=True).argv()
+    assert argv[argv.index("--recordsize") + 1] == "512"
+    assert "--post-handshake-auth" in argv
+    plain = ClientOpts(host="h").argv()
+    assert not any(a.startswith("--recordsize") for a in plain)
+    assert "--post-handshake-auth" not in plain

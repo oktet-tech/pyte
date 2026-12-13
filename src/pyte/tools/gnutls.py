@@ -121,6 +121,11 @@ class ClientOpts:
     status:
         Ask for a certificate status and check it (``--ocsp``); makes
         the result's ``stapled`` a reading.
+    recordsize:
+        The largest record size advertised (``--recordsize``).
+    post_handshake_auth:
+        Accept a post-handshake certificate request, TLS 1.3
+        (``--post-handshake-auth``).
     commands:
         In-session commands written before *request* as inline
         commands (``--inline-commands``): ``"key_update"``
@@ -152,6 +157,8 @@ class ClientOpts:
     resume: bool = False
     early_data: str | None = None
     status: bool = False
+    recordsize: int | None = None
+    post_handshake_auth: bool = False
     commands: tuple[str, ...] = ()
     hold: bool = False
     request: bytes = b"GET / HTTP/1.0\r\n\r\n"
@@ -186,6 +193,9 @@ class ClientOpts:
         argv += _tool.opt("--earlydata", self.early_data)
         if self.status:
             argv.append("--ocsp")
+        argv += _tool.opt("--recordsize", self.recordsize)
+        if self.post_handshake_auth:
+            argv.append("--post-handshake-auth")
         if self.command_writes():
             argv.append("--inline-commands")
         argv.append(self.host)

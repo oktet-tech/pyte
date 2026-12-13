@@ -869,3 +869,77 @@ def test_hold_refuses_early_data(fake_shim):  # noqa: F811
             openssl.run(_Pco(job), opts):
         pass
     assert not job.started
+
+
+# -- record options ---------------------------------------------------------
+
+@pytest.mark.parametrize(("opts", "tail"), [
+    ({"max_send_frag": 512}, ["-max_send_frag", "512"]),
+    ({"record_padding": 256}, ["-record_padding", "256"]),
+    ({"maxfraglen": 1024}, ["-maxfraglen", "1024"]),
+    ({"enable_pha": True}, ["-enable_pha"]),
+    ({"ktls": True}, ["-ktls"])])
+def test_client_argv_record_options(opts, tail):
+    argv = ClientOpts(host="h", **opts).argv()
+    assert argv[-len(tail):] == tail
+    assert tail[0] not in ClientOpts(host="h").argv()
+
+
+@pytest.mark.parametrize(("opts", "tail"), [
+    ({"max_send_frag": 512}, ["-max_send_frag", "512"]),
+    ({"record_padding": 256}, ["-record_padding", "256"]),
+    ({"ktls": True}, ["-ktls"]),
+    ({"ktls": True, "sendfile": True}, ["-ktls", "-sendfile"])])
+def test_server_argv_record_options(opts, tail):
+    argv = ServerOpts(host="h", cert="c", key="k", **opts).argv()
+    assert argv[-len(tail):] == tail
+    assert tail[-1] not in ServerOpts(host="h", cert="c", key="k").argv()
+
+
+def test_server_argv_without_www_takes_commands_on_its_input():
+    argv = ServerOpts(host="h", cert="c", key="k", www=False).argv()
+    assert "-www" not in argv
+    assert "-www" in ServerOpts(host="h", cert="c", key="k").argv()
+
+
+def test_server_writes_default_to_none():
+    assert ServerOpts(host="h", cert="c", key="k").writes == ()
+
+
+def test_server_with_writes_sends_them_once_a_client_is_in(
+        monkeypatch, fake_shim):  # noqa: F811
+    """The input is open for a server with writes; they go one write
+    each, after the line s_server prints when a client's handshake is
+    done, a pause between them."""
+    import re
+    job = _Job()
+    monkeypatch.setattr("pyte.tools.openssl.time.sleep",
+                        lambda s: job.events.append(("pause", s)))
+    opts = ServerOpts(host="h", cert="c", key="k", www=False,
+                      writes=(b"K\n", b"1234 data\n"))
+    with openssl.server(_Pco(job), opts) as ep:
+        assert job.stdin.sent == []     # nothing before a client is in
+        assert ep.send_writes() is True
+    assert job.stdin.sent == [b"K\n", b"1234 data\n"]
+    assert [e[0] for e in job.events if e[0] != "send"][-2:] == [
+        "ready", "pause"]
+    assert re.search(openssl._CLIENT_IN, "CIPHER is TLS_AES_256_GCM_SHA384",
+                     re.MULTILINE)
+
+
+def test_server_with_writes_writes_nothing_when_no_client_comes(
+        fake_shim):  # noqa: F811
+    job = _Job()
+    opts = ServerOpts(host="h", cert="c", key="k", www=False,
+                      writes=(b"K\n",))
+    with openssl.server(_Pco(job), opts) as ep:
+        job.ready = "never"
+        assert ep.send_writes(timeout=0.1) is False
+    assert job.stdin.sent == []
+
+
+def test_server_without_input_yields_a_plain_endpoint(
+        fake_shim):  # noqa: F811
+    with openssl.server(_Pco(_Job()),
+                        ServerOpts(host="h", cert="c", key="k")) as ep:
+        assert type(ep) is openssl.Endpoint

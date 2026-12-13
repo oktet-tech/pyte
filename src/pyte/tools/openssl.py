@@ -65,6 +65,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import signal
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -73,7 +74,7 @@ from typing import TYPE_CHECKING
 from pyte.errors import OpensslError
 from pyte.tools import _tlsresult, _tool
 from pyte.tools._clientserver import (
-    Endpoint,  # noqa: F401  (re-exported)
+    Endpoint,  # re-exported
     serve,
 )
 from pyte.tools._tlsresult import (
@@ -174,6 +175,19 @@ class ClientOpts:
         (``-early_data``); needs *sess_in*.  A session file serves
         early data once: the server refuses a replay, so each run
         needs a session file made just before it.
+    max_send_frag:
+        Largest record the client sends, in bytes (``-max_send_frag``).
+    record_padding:
+        Block size TLS 1.3 records are padded to (``-record_padding``).
+    maxfraglen:
+        Ask the server for a maximum fragment length, 512, 1024, 2048
+        or 4096 (``-maxfraglen``).
+    enable_pha:
+        Accept a post-handshake certificate request
+        (``-enable_pha``).
+    ktls:
+        Use kernel TLS for sending and receiving (``-ktls``); the
+        kernel needs the ``tls`` module.
     commands:
         In-session commands written before *request*: ``"key_update"``
         (TLS 1.3) and ``"renegotiate"`` (TLS 1.2, a server that allows
@@ -212,6 +226,11 @@ class ClientOpts:
     sess_out: str | None = None
     sess_in: str | None = None
     early_data: str | None = None
+    max_send_frag: int | None = None
+    record_padding: int | None = None
+    maxfraglen: int | None = None
+    enable_pha: bool = False
+    ktls: bool = False
     commands: tuple[str, ...] = ()
     hold: bool = False
     request: bytes = b"GET / HTTP/1.0\r\n\r\n"
@@ -254,6 +273,13 @@ class ClientOpts:
         argv += _tool.opt("-sess_out", self.sess_out)
         argv += _tool.opt("-sess_in", self.sess_in)
         argv += _tool.opt("-early_data", self.early_data)
+        argv += _tool.opt("-max_send_frag", self.max_send_frag)
+        argv += _tool.opt("-record_padding", self.record_padding)
+        argv += _tool.opt("-maxfraglen", self.maxfraglen)
+        for on, flag in ((self.enable_pha, "-enable_pha"),
+                         (self.ktls, "-ktls")):
+            if on:
+                argv.append(flag)
         return argv
 
 
@@ -271,6 +297,18 @@ class ServerOpts:
     client starts (``-client_renegotiation``), *status_file* is a DER
     OCSP response to staple (``-status_file``).  The other fields are
     the client's.
+
+    *max_send_frag*, *record_padding* and *ktls* are the client's
+    (``-max_send_frag``, ``-record_padding``, ``-ktls``).  *sendfile*
+    adds ``-sendfile``; s_server's help says it is for ``-WWW``, which
+    needs ``-ktls`` too, and this class sets no file-serving mode, so
+    it only has a use where the caller's argv has one.  *www* False
+    drops ``-www``: the server answers no GET, it sends what is
+    written to its standard input to the client and takes commands
+    from it (``K``, a TLS 1.3 key update, prints ``SSL_do_handshake
+    -> 1``); a line is data whatever it starts with.  *writes* is what
+    :meth:`ServerEndpoint.send_writes` writes to that input once a
+    client is in, one write each.
     """
     host: str
     port: int = 443
@@ -288,11 +326,19 @@ class ServerOpts:
     early_data: bool = False
     client_renegotiation: bool = False
     status_file: str | None = None
+    max_send_frag: int | None = None
+    record_padding: int | None = None
+    ktls: bool = False
+    sendfile: bool = False
+    www: bool = True
+    writes: tuple[bytes, ...] = ()
 
     def argv(self) -> list[str]:
         """Build the s_server argument list (without argv[0])."""
         argv = ["s_server", "-accept", f"{self.host}:{self.port}",
-                "-cert", self.cert, "-key", self.key, "-www"]
+                "-cert", self.cert, "-key", self.key]
+        if self.www:
+            argv.append("-www")
         if self.client_ca is not None:
             argv += ["-Verify", "1", "-CAfile", self.client_ca]
         if self.version is not None:
@@ -312,6 +358,11 @@ class ServerOpts:
         if self.client_renegotiation:
             argv.append("-client_renegotiation")
         argv += _tool.opt("-status_file", self.status_file)
+        argv += _tool.opt("-max_send_frag", self.max_send_frag)
+        argv += _tool.opt("-record_padding", self.record_padding)
+        for on, flag in ((self.ktls, "-ktls"), (self.sendfile, "-sendfile")):
+            if on:
+                argv.append(flag)
         return argv
 
 
@@ -354,6 +405,9 @@ _LINE_BUFFERED = ("stdbuf", "-oL")
 _HANDSHAKE_OVER = r"^(?:New|Reused), "
 #: The line s_server prints (stdout) once it listens (PCRE2, multiline).
 _LISTENING = r"^ACCEPT$"
+#: The line s_server prints (stdout) once a client's handshake is done
+#: (PCRE2, multiline).
+_CLIENT_IN = r"^CIPHER is "
 #: The last line of the page ``s_server -www`` answers a GET with: a
 #: client's ``end`` for that server (PCRE2, multiline).
 WWW_PAGE_END = r"^</pre></BODY></HTML>"
@@ -447,6 +501,46 @@ def run(pco: RpcServer, opts: ClientOpts):
                                  ready=_HANDSHAKE_OVER)
 
 
+@dataclass(frozen=True)
+class ServerEndpoint(Endpoint):
+    """What :func:`server` yields when the server has an input.
+
+    *job* is the server's job, *client_in* the filter that passes the
+    line s_server prints once a client's handshake is done, *writes*
+    what :meth:`send_writes` writes.
+    """
+    job: object = None
+    client_in: object = None
+    writes: tuple[bytes, ...] = ()
+
+    def send_writes(self, timeout: float = 10.0) -> bool:
+        """Wait up to *timeout* seconds for a client to be in, then
+        write each of the server's ``writes`` to its input, one write
+        each, a pause before the next.  False, said in the log, when
+        no client came in time or the server's output ended first;
+        nothing is written then."""
+        if not _tlsresult._handshake_over(
+                self.client_in, "openssl s_server", timeout,
+                what="Nothing was written to"):
+            return False
+        for i, data in enumerate(self.writes):
+            if i:
+                time.sleep(_tlsresult.COMMAND_PAUSE)
+            _tlsresult._send_request(self.job, "openssl s_server", data)
+        return True
+
+
+def _server_input(opts: ServerOpts):
+    """The ``setup`` of a server that has an input: it makes the input
+    channel and the filter for the line of a client that is in."""
+    def setup(job):
+        _ = job.stdin   # allocate the input channel before the job starts
+        client_in = job.stdout.attach_filter(
+            name="openssl_client_in", readable=True, regex=_CLIENT_IN)
+        return {"job": job, "client_in": client_in, "writes": opts.writes}
+    return setup
+
+
 @contextmanager
 def server(pco: RpcServer, opts: ServerOpts, *, ready_timeout: float = 10.0,
            log_level: str = "WARN"):
@@ -459,11 +553,19 @@ def server(pco: RpcServer, opts: ServerOpts, *, ready_timeout: float = 10.0,
     that did not say it listens within *ready_timeout*, raises
     :exc:`~pyte.errors.OpensslError`, whose ``stderr_tail`` says why.
     It runs as a quiet job and is stopped with SIGTERM.
+
+    A server with an input (``opts.www`` False, or ``opts.writes``)
+    has its standard input open and yields a :class:`ServerEndpoint`:
+    ``send_writes()`` writes ``opts.writes`` to it once a client is in.
     """
+    extra = {}
+    if opts.writes or not opts.www:
+        extra = {"setup": _server_input(opts),
+                 "endpoint_cls": ServerEndpoint}
     with serve(pco, "openssl", opts.argv(), host=opts.host,
                port=opts.port, ready=_LISTENING, ready_timeout=ready_timeout,
                term=signal.SIGTERM, log_level=log_level,
-               ended_error=OpensslError, quiet=True) as ep:
+               ended_error=OpensslError, quiet=True, **extra) as ep:
         yield ep
 
 

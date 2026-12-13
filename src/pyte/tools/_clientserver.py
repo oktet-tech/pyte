@@ -37,7 +37,7 @@ def serve(pco: RpcServer, program: str, argv: list[str], *,
           term: int | _signal.Signals = _signal.SIGINT,
           log_level: str = "WARN", ended_error=None,
           ready: str | None = None, ready_timeout: float = 10.0,
-          quiet: bool = False):
+          quiet: bool = False, setup=None, endpoint_cls=Endpoint):
     """Run a server job for the duration of the ``with`` block.
 
     Starts ``pco.job(program, argv)``, logs its stderr at *log_level*,
@@ -60,11 +60,17 @@ def serve(pco: RpcServer, program: str, argv: list[str], *,
     such line in time raises it (a ToolError when none is given)
     naming the program, the address and the agent.  *quiet* runs the
     server as a quiet job (:meth:`pyte.job.Job.create`).
+
+    *setup* (``setup(job)`` -> dict) runs before the job starts, when
+    channels and filters can still be made; the dict is passed as
+    keyword arguments to *endpoint_cls*, a subclass of
+    :class:`Endpoint` that is what the block gets.
     """
     job = pco.job(program, argv, quiet=True) if quiet \
         else pco.job(program, argv)
     try:
         stderr = None
+        extra = {} if setup is None else setup(job)
         if ended_error is None and ready is None:
             job.stderr.log(level=log_level)
         else:
@@ -93,7 +99,7 @@ def serve(pco: RpcServer, program: str, argv: list[str], *,
 
     primary = None
     try:
-        yield Endpoint(host=host, port=port)
+        yield endpoint_cls(host=host, port=port, **extra)
     except BaseException as exc:
         primary = exc
         raise
