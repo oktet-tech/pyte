@@ -27,6 +27,11 @@ DEFAULT_TIMEOUT = 10.0
 #: 1 << 22, + 32 -- stable, the raw logs depend on it): the agent's
 #: answer to a write to a job that has ended.
 TE_EPIPE = (1 << 22) + 32
+#: te_errno's code of a write to a job's input the agent has not seen
+#: writable since the last write (TE_EAGAIN: TE_MIN_ERRNO + 11;
+#: ta_job_send): full while the tool reads nothing, or not marked again
+#: yet.  A reading the caller waits on, as TE_EPIPE is one.
+TE_EAGAIN = (1 << 22) + 11
 #: How many words of its command line name a job in what pyte says.
 _NAME_WORDS = 4
 
@@ -194,11 +199,12 @@ class InputChannel:
         h = self._handle()
         lib = _shim_lib()
         raw = data.encode("utf-8") if isinstance(data, str) else bytes(data)
-        # A tool that has ended has closed its input: a reading.
+        # A tool that has ended has closed its input, and a full input
+        # is not ready for the write: readings, raised but not said.
         self._job._check(lib.pyte_job_send(h, raw, len(raw)),
                          "Writing to the input of",
                          f"job.send({self._job.program})",
-                         reading=(TE_EPIPE,))
+                         reading=(TE_EPIPE, TE_EAGAIN))
 
     def close(self) -> None:
         """End the job's input: the tool reads the end of its stdin.

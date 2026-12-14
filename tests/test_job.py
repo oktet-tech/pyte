@@ -1159,6 +1159,23 @@ def test_a_quiet_job_says_a_write_that_failed_but_not_one_to_a_tool_gone(
                       "... on Agt_A failed: TAPI-EFAIL (0x5)"]
 
 
+def test_a_quiet_job_does_not_say_a_write_its_full_input_refused(
+        monkeypatch):
+    """An input not ready for a write (EAGAIN: full, the tool reading
+    nothing) is a reading the caller waits on, not a failure: not
+    said, still raised."""
+    from pyte.errors import TeError
+    from pyte.job import TE_EAGAIN
+    lib = _fake_shim(monkeypatch)
+    job = _quiet_job(lib, monkeypatch)
+    warned = _warned(monkeypatch)
+
+    lib.send_rc = TE_EAGAIN
+    with pytest.raises(TeError):
+        job.stdin.send(b"0a\n")
+    assert warned == []
+
+
 def test_a_quiet_job_does_not_say_a_wait_that_timed_out(monkeypatch):
     from pyte.errors import TimeoutError as TeTimeoutError
     lib = _fake_shim(monkeypatch)
