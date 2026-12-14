@@ -170,12 +170,27 @@ def test_parse_tolerates_missing_fields():
 
 # -- handle and run() -------------------------------------------------------
 
+class _Raw:
+    def __init__(self, raw):
+        self.raw = raw
+
+
 class _Filter:
+    """A readable filter: all its text at once (``read_all``), or what
+    is ``queued`` now (``drain``, counted in ``drains``)."""
+
     def __init__(self, text=""):
         self.text = text
+        self.queued = [text.encode()] if text else []
+        self.drains = 0
 
     def read_all(self, timeout=None):
         return self.text
+
+    def drain(self, timeout=0):
+        self.drains += 1
+        out, self.queued = self.queued, []
+        return [_Raw(raw) for raw in out]
 
 
 class _Stdin:
@@ -183,12 +198,18 @@ class _Stdin:
         self.sent = []
         self.closed = False
         self.events = [] if events is None else events
+        #: A job whose input must not be closed while it lives (a
+        #: server's: TE's job manager frees a closed input channel and
+        #: writes into it when the job is destroyed).
+        self.job = None
 
     def send(self, data):
         self.sent.append(data)
         self.events.append(("send", data))
 
     def close(self):
+        if self.job is not None and not self.job.destroyed:
+            raise AssertionError("The input of a live job was closed")
         self.closed = True
         self.events.append(("close",))
 
@@ -249,10 +270,12 @@ class _Chan(_Filter):
         super().__init__(text)
         self.job = job
         self.ready = []
+        self.plain = []
 
     def attach_filter(self, name=None, readable=False, regex=None, **kw):
         if regex is None:
-            return _Filter(self.text)
+            self.plain.append(_Filter(self.text))
+            return self.plain[-1]
         self.ready.append(_Ready(self.job, regex, name))
         return self.ready[-1]
 
@@ -268,6 +291,9 @@ class _Pco:
 
     def job(self, program, args=None, env=None, quiet=False):
         self.calls.append((program, args, quiet))
+        if "s_server" in (args or []):
+            # A server's input is never closed while its job lives.
+            self.the_job.stdin.job = self.the_job
         return self.the_job
 
 
@@ -913,15 +939,16 @@ def test_server_with_writes_sends_them_once_a_client_is_in(
     done, a pause between them."""
     import re
     job = _Job()
-    monkeypatch.setattr("pyte.tools.openssl.time.sleep",
+    monkeypatch.setattr("pyte.tools._tlsresult.time.sleep",
                         lambda s: job.events.append(("pause", s)))
     opts = ServerOpts(host="h", cert="c", key="k", www=False,
                       writes=(b"K\n", b"1234 data\n"))
     with openssl.server(_Pco(job), opts) as ep:
         assert job.stdin.sent == []     # nothing before a client is in
         assert ep.send_writes() is True
-    assert job.stdin.sent == [b"K\n", b"1234 data\n"]
-    assert [e[0] for e in job.events if e[0] != "send"][-2:] == [
+    # The quit goes as the block ends.
+    assert job.stdin.sent == [b"K\n", b"1234 data\n", b"Q\n"]
+    assert [e[0] for e in job.events if e[0] in ("ready", "pause")][-2:] == [
         "ready", "pause"]
     assert re.search(openssl._CLIENT_IN, "CIPHER is TLS_AES_256_GCM_SHA384",
                      re.MULTILINE)
@@ -935,7 +962,7 @@ def test_server_with_writes_writes_nothing_when_no_client_comes(
     with openssl.server(_Pco(job), opts) as ep:
         job.ready = "never"
         assert ep.send_writes(timeout=0.1) is False
-    assert job.stdin.sent == []
+    assert job.stdin.sent == [b"Q\n"]      # the quit, as the block ends
 
 
 def test_server_without_input_yields_a_plain_endpoint(
@@ -943,3 +970,779 @@ def test_server_without_input_yields_a_plain_endpoint(
     with openssl.server(_Pco(_Job()),
                         ServerOpts(host="h", cert="c", key="k")) as ep:
         assert type(ep) is openssl.Endpoint
+
+
+# -- writes: data around key updates ----------------------------------------
+
+def _pauses(monkeypatch, job):
+    monkeypatch.setattr("pyte.tools._tlsresult.time.sleep",
+                        lambda s: job.events.append(("pause", s)))
+
+
+def _writing(events):
+    return [e for e in events if e[0] in ("send", "pause")]
+
+
+class _EndsAfter(_Stdin):
+    """An input that takes *n* writes, then is closed: the tool ended."""
+
+    def __init__(self, events, n):
+        super().__init__(events)
+        self.n = n
+
+    def send(self, data):
+        from pyte.errors import TeError
+        from pyte.tools import _tlsresult
+        if len(self.sent) >= self.n:
+            raise TeError(_tlsresult.TE_EPIPE)
+        super().send(data)
+
+
+def test_client_writes_default_to_none():
+    assert ClientOpts(host="h").writes == ()
+
+
+@pytest.mark.parametrize(("extra", "word"), [
+    ({"commands": ("key_update",)}, "commands"),
+    ({"request": b"0x\n"}, "request")])
+def test_client_writes_exclude_commands_and_a_request(extra, word,
+                                                      fake_shim):  # noqa: F811
+    """A key update is a write of its own, and the writes stand for the
+    request: either beside them would be dropped, so it is refused."""
+    opts = ClientOpts(host="h", writes=(b"0a\n",), **extra)
+    with pytest.raises(ValueError, match=word):
+        opts.argv()
+    job = _Job()
+    with pytest.raises(ValueError, match=word), openssl.run(_Pco(job), opts):
+        pass
+    assert not job.started
+
+
+def test_client_writes_go_with_hold_and_end():
+    argv = ClientOpts(host="h", writes=(b"0a\n", b"k\n"), hold=True,
+                      end="^0z$").argv()
+    assert argv == ClientOpts(host="h").argv()
+
+
+_WRITES = (b"0a\n", b"k\n", b"0b\n", b"0c\n", b"K\n", b"K\n", b"0d\n")
+_PAUSED = [("send", b"0a\n"), ("pause", 1.0), ("send", b"k\n"),
+           ("pause", 1.0), ("send", b"0b\n"), ("send", b"0c\n"),
+           ("pause", 1.0), ("send", b"K\n"), ("pause", 1.0),
+           ("send", b"K\n"), ("pause", 1.0), ("send", b"0d\n")]
+
+
+def test_run_writes_each_item_once_the_handshake_is_over(monkeypatch,
+                                                         fake_shim):  # noqa: F811
+    """Each item is one write, in order, once the handshake is over, and
+    no request: s_client takes k or K as a key update only alone in a
+    read, so each has a pause before and after it; data goes back to
+    back (2 MiB of 64-byte lines is 32768 writes)."""
+    job = _Job(text=_fixture("openssl_sclient_rekey.txt").split(
+        "--- stderr ---")[0])
+    _pauses(monkeypatch, job)
+    with openssl.run(_Pco(job), ClientOpts(host="h", writes=_WRITES)) as c:
+        res = c.wait()
+    assert _no_waits(job.events) == [("ready", 15.0), *_PAUSED]
+    assert res.response == b"0s1\n0s2\n0s3\n"
+
+
+def test_run_holds_its_writes_until_release(monkeypatch,
+                                            fake_shim):  # noqa: F811
+    job = _Job()
+    _pauses(monkeypatch, job)
+    opts = ClientOpts(host="h", writes=_WRITES, hold=True)
+    with openssl.run(_Pco(job), opts) as c:
+        assert job.stdin.sent == []
+        c.release()
+        c.wait()
+    assert _writing(job.events) == _PAUSED
+
+
+@pytest.mark.parametrize("ready", ["never", "ended"])
+def test_run_writes_nothing_to_a_client_not_past_its_handshake_either(
+        ready, fake_shim):  # noqa: F811
+    job = _Job(JobStatus(StatusKind.EXITED, 1), ready=ready)
+    with openssl.run(_Pco(job), ClientOpts(host="h", writes=_WRITES)) as c:
+        c.wait()
+    assert job.stdin.sent == []
+    said = " ".join(fake_shim.texts(fake_shim.TE_LL_RING))
+    assert "Nothing was written to openssl s_client" in said
+
+
+def test_run_stops_writing_to_a_client_that_ended(monkeypatch,
+                                                  fake_shim):  # noqa: F811
+    """A client that ended takes no more: the writes stop at the first
+    one it refused, said once, not once for each of thousands."""
+    job = _Job(JobStatus(StatusKind.EXITED, 1))
+    job.stdin = _EndsAfter(job.events, 1)
+    _pauses(monkeypatch, job)
+    with openssl.run(_Pco(job), ClientOpts(host="h", writes=_WRITES)) as c:
+        c.wait()
+    assert job.stdin.sent == [b"0a\n"]
+    said = fake_shim.texts(fake_shim.TE_LL_RING)
+    assert len([t for t in said if "took no input" in t]) == 1
+
+
+def test_parse_a_session_with_key_updates_both_ways():
+    """s_client on host test: it wrote 0c1, k, 0c2, K, 0c3, the server
+    0s1, k, 0s2, K, 0s3.  Its two KEYUPDATE lines say k and K alike;
+    each update that came in is a "read R BLOCK" line, which is not
+    the server's data."""
+    res = openssl._parse(_fixture("openssl_sclient_rekey.txt"), rc=0)
+    assert res.response == b"0s1\n0s2\n0s3\n"
+    assert res.acted == ("key_update", "key_update")
+
+
+def test_parse_two_mib_around_a_key_update_comes_back_whole():
+    lines = [b"0" + f"{i:062x}".encode() + b"\n" for i in range(32768)]
+    half = len(lines) // 2
+    body = (b"".join(lines[:half]) + b"read R BLOCK\n"
+            + b"".join(lines[half:]))
+    text = (_summary("New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384")
+            + body.decode() + "--- stderr ---\n")
+    assert openssl._parse(text, rc=0).response == b"".join(lines)
+
+
+# -- the server: what it received, and its writes ---------------------------
+
+def test_received_is_the_data_without_the_server_s_lines():
+    """s_server on host test, the session above: what the client sent,
+    without the server's lines amid it (``Read BLOCK`` for each update
+    that came in, ``SSL_do_handshake -> 1`` for each it sent, late)."""
+    raw = _fixture("openssl_sserver_rekey.txt").encode()
+    assert openssl._received(raw) == b"0c1\n0c2\n0c3\n"
+
+
+def test_received_of_each_session_in_turn():
+    """A client that reconnected (s_client's C, host test): two
+    sessions, the second resumed (its summary says so)."""
+    raw = _fixture("openssl_sserver_two_sessions.txt").encode()
+    assert openssl._received(raw) == b"0one\n0two\n0three\n0four\n"
+
+
+_TLS13 = b"CIPHER is X\nThis TLS version forbids renegotiation.\n"
+
+
+@pytest.mark.parametrize(("raw", "data"), [
+    (b"Using default temp DH parameters\nACCEPT\n", b""),
+    (b"ACCEPT\nShared ciphers:X\nCIPHER is X\n", b""),
+    (_TLS13 + b"0a\nRead BLOCK\n0b\n", b"0a\n0b\n"),
+    (b"CIPHER is X\nSecure Renegotiation IS supported\n0a\n", b"0a\n"),
+    (b"CIPHER is X\nSecure Renegotiation IS NOT supported\n0a\n", b"0a\n"),
+    (_TLS13 + b"0a\nERROR\nshutting down SSL\nCONNECTION CLOSED\n", b"0a\n"),
+    (_TLS13 + b"0a\nDONE\n0z\n", b"0a\n"),
+    (_TLS13 + b"0a\n0b", b"0a\n0b"),
+    (_TLS13 + b"SSL_do_handshake -> 1\nFailed to initiate request\n"
+     b"SSL_do_handshake -> -1\n0Read BLOCK\nRead BLOCKS\n"
+     b"SSL_do_handshake -> 1x\n", b"0Read BLOCK\nRead BLOCKS\n"
+     b"SSL_do_handshake -> 1x\n")])
+def test_received(raw, data):
+    assert openssl._received(raw) == data
+
+
+@pytest.mark.parametrize(("line", "data"), [
+    # A bare DONE (or ERROR) in the data ends the session there: what
+    # the client sent after it is not returned.
+    (b"DONE\n", b"0a\n"),
+    (b"ERROR\n", b"0a\n"),
+    # A bare line of the server's own in the data is dropped.
+    (b"Read BLOCK\n", b"0a\n0b\n"),
+    (b"SSL_do_handshake -> 1\n", b"0a\n0b\n"),
+    (b"Failed to initiate request\n", b"0a\n0b\n")])
+def test_received_is_exact_only_for_data_without_the_server_s_lines(
+        line, data):
+    """The client sent 0a, the line, 0b: the server's lines are told
+    from data only as whole lines, so a data line that is one of them
+    is read as the server's (as documented)."""
+    assert openssl._received(_TLS13 + b"0a\n" + line + b"0b\n") == data
+
+
+def test_server_received_reads_as_it_comes_and_after_the_block(
+        fake_shim):  # noqa: F811
+    job = _Job()
+    opts = ServerOpts(host="h", cert="c", key="k", www=False)
+    with openssl.server(_Pco(job), opts) as ep:
+        out, = job.stdout.plain
+        out.queued.append(b"ACCEPT\n" + _TLS13 + b"0a\n")
+        assert ep.received() == b"0a\n"
+        out.queued.append(b"Read BLOCK\n0b\n")
+        assert ep.received() == b"0a\n0b\n"
+        out.queued.append(b"0c\nDONE\n")    # printed as the block ends
+    drains = out.drains
+    assert ep.received() == b"0a\n0b\n0c\n"
+    assert out.drains == drains             # the job is gone: no reads
+
+
+def test_server_writes_go_back_to_back_with_a_pause_around_commands(
+        monkeypatch, fake_shim):  # noqa: F811
+    """s_server takes Kx as data: only a whole read of a letter it
+    knows and a newline is a command (host test)."""
+    job = _Job()
+    _pauses(monkeypatch, job)
+    writes = (b"0a\n", b"0b\n", b"k\n", b"0c\n", b"Kx\n", b"K\n", b"0d\n")
+    opts = ServerOpts(host="h", cert="c", key="k", www=False, writes=writes)
+    with openssl.server(_Pco(job), opts) as ep:
+        assert ep.send_writes() is True
+    assert _writing(job.events) == [
+        ("send", b"0a\n"), ("send", b"0b\n"), ("pause", 1.0),
+        ("send", b"k\n"), ("pause", 1.0), ("send", b"0c\n"),
+        ("send", b"Kx\n"), ("pause", 1.0), ("send", b"K\n"),
+        ("pause", 1.0), ("send", b"0d\n"), ("send", b"Q\n")]
+
+
+@pytest.mark.parametrize("command", [b"k\n", b"K\n", b"c\n", b"r\n", b"R\n"])
+def test_server_commands_each_go_alone(command, monkeypatch,
+                                       fake_shim):  # noqa: F811
+    job = _Job()
+    _pauses(monkeypatch, job)
+    opts = ServerOpts(host="h", cert="c", key="k", www=False,
+                      writes=(b"0a\n", command, b"0b\n"))
+    with openssl.server(_Pco(job), opts) as ep:
+        ep.send_writes()
+    assert _writing(job.events) == [
+        ("send", b"0a\n"), ("pause", 1.0), ("send", command),
+        ("pause", 1.0), ("send", b"0b\n"), ("send", b"Q\n")]
+
+
+def test_server_writes_stop_at_a_server_that_ended(fake_shim):  # noqa: F811
+    job = _Job()
+    job.stdin = _EndsAfter(job.events, 1)
+    opts = ServerOpts(host="h", cert="c", key="k", www=False,
+                      writes=(b"0a\n", b"0b\n", b"0c\n"))
+    with openssl.server(_Pco(job), opts) as ep:
+        assert ep.send_writes() is False
+    assert job.stdin.sent == [b"0a\n"]
+    said = fake_shim.texts(fake_shim.TE_LL_RING)
+    assert len([t for t in said if "took no input" in t]) == 1
+
+
+# -- an input that is full ---------------------------------------------------
+
+class _Busy(_Stdin):
+    """An input the agent refuses a write to (TE_EAGAIN: not ready since
+    the last write; the pipe is full while the tool reads nothing):
+    *busy* times from the write numbered *at* on, or forever."""
+
+    def __init__(self, events, at, busy=None):
+        super().__init__(events)
+        self.at, self.busy, self.refused = at, busy, 0
+
+    def send(self, data):
+        from pyte.errors import TeError
+        from pyte.job import TE_EAGAIN
+        if len(self.sent) >= self.at and (self.busy is None
+                                          or self.refused < self.busy):
+            self.refused += 1
+            self.events.append(("full", data))
+            raise TeError(TE_EAGAIN)
+        super().send(data)
+
+
+def _clock(monkeypatch, job):
+    """Pauses recorded, and a clock they move on."""
+    now = [100.0]
+
+    def sleep(s):
+        job.events.append(("pause", s))
+        now[0] += s
+    monkeypatch.setattr("pyte.tools._tlsresult.time.monotonic",
+                        lambda: now[0])
+    monkeypatch.setattr("pyte.tools._tlsresult.time.sleep", sleep)
+
+
+_FULL = "stayed full"
+
+
+def _full_said(shim):
+    return [t for t in shim.texts(shim.TE_LL_RING) if _FULL in t]
+
+
+def test_client_writes_wait_for_a_full_input_to_take_them(
+        monkeypatch, fake_shim):  # noqa: F811
+    """A tool stalled in its own write stops reading: its input fills
+    and the agent refuses the next write until it drains.  The write is
+    tried again, a short pause apart, and goes once it is taken."""
+    from pyte.tools import _tlsresult
+    job = _Job()
+    job.stdin = _Busy(job.events, at=1, busy=3)
+    _clock(monkeypatch, job)
+    writes = (b"0a\n", b"0b\n", b"0c\n")
+    with openssl.run(_Pco(job), ClientOpts(host="h", writes=writes)) as c:
+        c.wait()
+    assert job.stdin.sent == list(writes)
+    assert _writing(job.events) == [
+        ("send", b"0a\n"), *[("pause", _tlsresult.INPUT_RETRY)] * 3,
+        ("send", b"0b\n"), ("send", b"0c\n")]
+    assert _full_said(fake_shim) == []
+
+
+def test_client_writes_stop_at_an_input_that_stays_full(
+        monkeypatch, fake_shim):  # noqa: F811
+    """An input still full after the run's time limit: the tool takes
+    no more, the rest is not written, and that is said once."""
+    job = _Job()
+    job.stdin = _Busy(job.events, at=1)
+    _clock(monkeypatch, job)
+    writes = (b"0a\n", b"0b\n", b"0c\n")
+    opts = ClientOpts(host="h", writes=writes, timeout=3.0)
+    with openssl.run(_Pco(job), opts) as c:
+        c.wait()
+    assert job.stdin.sent == [b"0a\n"]
+    assert {d for e, d in (x for x in job.events if x[0] == "full")} == {
+        b"0b\n"}
+    assert _full_said(fake_shim) == [
+        "The input of openssl s_client stayed full for 3 s: nothing more "
+        "was written to it"]
+
+
+def test_run_retries_a_request_its_input_was_not_ready_for(
+        monkeypatch, fake_shim):  # noqa: F811
+    """The single request waits the same way (the agent marks a new
+    job's input ready only once it has seen it writable)."""
+    job = _Job()
+    job.stdin = _Busy(job.events, at=0, busy=2)
+    _clock(monkeypatch, job)
+    with openssl.run(_Pco(job), ClientOpts(host="h")) as c:
+        c.wait()
+    assert job.stdin.sent == [b"GET / HTTP/1.0\r\n\r\n"]
+    assert _full_said(fake_shim) == []
+
+
+def test_server_writes_wait_for_a_full_input_to_take_them(
+        monkeypatch, fake_shim):  # noqa: F811
+    job = _Job()
+    job.stdin = _Busy(job.events, at=1, busy=4)
+    _clock(monkeypatch, job)
+    writes = (b"0a\n", b"0b\n", b"0c\n")
+    opts = ServerOpts(host="h", cert="c", key="k", www=False, writes=writes)
+    with openssl.server(_Pco(job), opts) as ep:
+        assert ep.send_writes() is True
+    assert job.stdin.sent == [*writes, b"Q\n"]
+    assert _full_said(fake_shim) == []
+
+
+def test_server_writes_stop_at_an_input_that_stays_full(
+        monkeypatch, fake_shim):  # noqa: F811
+    """A server that stopped reading (stalled, or back at accept() after
+    the box ended the session): False after *timeout*, the rest not
+    written, said once; no error."""
+    job = _Job()
+    job.stdin = _Busy(job.events, at=1)
+    _clock(monkeypatch, job)
+    writes = (b"0a\n", b"0b\n", b"0c\n")
+    opts = ServerOpts(host="h", cert="c", key="k", www=False, writes=writes)
+    with openssl.server(_Pco(job), opts) as ep:
+        assert ep.send_writes(timeout=2.0) is False
+    assert job.stdin.sent == [b"0a\n"]
+    assert _full_said(fake_shim) == [
+        "The input of openssl s_server stayed full for 2 s: nothing more "
+        "was written to it"]
+
+
+# -- a server without -www: line-buffered, ended with its block --------------
+
+def test_server_without_www_runs_line_buffered(monkeypatch):
+    """Its own lines (Failed to initiate request, SSL_do_handshake -> 1)
+    come out at once, not at its next flush (host test); the -www
+    server, writes or not, runs as before."""
+    seen = []
+
+    @openssl.contextmanager
+    def fake_serve(pco, program, argv, **kw):
+        seen.append((program, argv))
+        yield kw.get("endpoint_cls", openssl.Endpoint)(kw["host"], kw["port"])
+
+    monkeypatch.setattr(openssl, "serve", fake_serve)
+    monkeypatch.setattr(openssl, "_end_server", lambda *a: None)
+    monkeypatch.setattr(openssl, "ServerEndpoint", _PlainEndpoint)
+    for opts in (ServerOpts(host="h", cert="c", key="k", www=False),
+                 ServerOpts(host="h", cert="c", key="k")):
+        with openssl.server(None, opts):
+            pass
+    line_buffered, www = seen
+    assert line_buffered == ("stdbuf", ["-oL", "openssl", *ServerOpts(
+        host="h", cert="c", key="k", www=False).argv()])
+    assert www == ("openssl", ServerOpts(host="h", cert="c", key="k").argv())
+
+
+class _PlainEndpoint(openssl.Endpoint):
+    """An endpoint whose output there is nothing to read of."""
+
+    class output:
+        @staticmethod
+        def close():
+            pass
+
+
+def test_server_argv_refuses_writes_for_a_www_server(fake_shim):  # noqa: F811
+    """s_server -www reads no input: writes to it would never go."""
+    opts = ServerOpts(host="h", cert="c", key="k", writes=(b"0a\n",))
+    with pytest.raises(ValueError, match="-www"):
+        opts.argv()
+    job = _Job()
+    with pytest.raises(ValueError, match="-www"), \
+            openssl.server(_Pco(job), opts):
+        pass
+    assert not job.started
+
+
+class _Sock:
+    def __init__(self, pco):
+        self.pco = pco
+        self.job = pco.the_job
+
+    def close(self):
+        self.pco.call(("sock_close",))
+
+    def connect(self, addr):
+        self.pco.call(("connect", addr))
+        self.job.connected()
+
+
+class _SockPco(_Pco):
+    """An agent handle that makes sockets (recorded in the job's events)
+    and keeps its calls out of the log: each RPC of the teardown's
+    connection is to be made alone in a block of :meth:`silent_pass_once`
+    (*silent* counts the blocks, *loud* the calls made outside one)."""
+
+    def __init__(self, job):
+        super().__init__(job)
+        self.silent = 0
+        self.loud = 0
+        self.hushed = False
+
+    def call(self, what):
+        if self.hushed:
+            self.hushed = False         # one call a block
+        else:
+            self.loud += 1
+        self.the_job.events.append(what)
+
+    def socket(self):
+        self.call(("socket",))
+        return _Sock(self)
+
+    @openssl.contextmanager
+    def silent_pass_once(self):
+        self.silent += 1
+        self.hushed = True
+        yield
+        self.hushed = False
+
+
+class _ServerInput(_Stdin):
+    """s_server's input, a pipe of 64 KiB.  s_server reads it up to 16
+    KiB a read, and only with a connection in: in a *session* it reads
+    whatever comes at once; back at its accept() it reads once for each
+    connection made to it.  A read that starts with Q ends it; any other
+    is data: sent to the client in a session, or on a plain connection
+    the handshake fails and s_server is back at its accept().  *stuck*:
+    stalled in its own write to a client that reads nothing, it reads
+    no input and takes no connection."""
+
+    PIPE = 64 * 1024
+    READ = 16 * 1024
+
+    def __init__(self, events, unread=b"", session=False, stuck=False):
+        super().__init__(events)
+        self.pipe = bytearray(unread)
+        self.session, self.stuck = session, stuck
+        self.ended = False
+
+    def send(self, data):
+        from pyte.errors import TeError
+        from pyte.job import TE_EAGAIN
+        if self.ended:
+            raise TeError(openssl._tlsresult.TE_EPIPE)
+        if len(self.pipe) + len(data) > self.PIPE:
+            self.events.append(("full", data))
+            raise TeError(TE_EAGAIN)
+        super().send(data)
+        self.pipe += data
+        while self.session and self.pipe and not self.ended:
+            self.read()
+
+    def read(self):
+        if self.ended or self.stuck:
+            return
+        chunk = bytes(self.pipe[:self.READ])
+        del self.pipe[:self.READ]
+        self.events.append(("read", len(chunk)))
+        self.ended = chunk.startswith(b"Q")
+
+
+class _AcceptingJob(_Job):
+    """s_server without -www, its input a :class:`_ServerInput`; each
+    wait that times out moves the clock (*now*, when given) on."""
+
+    def __init__(self, unread=b"", session=False, stuck=False, now=None):
+        super().__init__()
+        self.stdin = _ServerInput(self.events, unread, session, stuck)
+        self.now = now
+
+    def connected(self):
+        if not self.stdin.session:
+            self.stdin.read()
+
+    def wait(self, timeout=None):
+        self.events.append(("wait", timeout))
+        if self.stdin.ended:
+            return self.status
+        if self.now is not None:
+            self.now[0] += timeout
+        raise TeTimeoutError(1, "still running")
+
+
+def _teardown(events):
+    return [e for e in events
+            if e[0] in ("send", "close", "wait", "connect", "sock_close")]
+
+
+@pytest.mark.parametrize(("host", "addr"), [("192.0.2.1", "192.0.2.1"),
+                                            ("0.0.0.0", "127.0.0.1")])
+def test_server_without_www_is_ended_with_its_block(host, addr,
+                                                    fake_shim):  # noqa: F811
+    """Under stdbuf, which on host test runs s_server as its child, the
+    job's stop reaches stdbuf alone and s_server lived on listening.
+    s_server ends on a Q it reads, and it reads its input only with a
+    client connected: Q is written, then a plain connection is made to
+    it from its own agent.  Its input is never closed while it lives
+    (the fake fails the test if it is)."""
+    job = _AcceptingJob()
+    pco = _SockPco(job)
+    opts = ServerOpts(host=host, cert="c", key="k", www=False)
+    with openssl.server(pco, opts) as ep:
+        out, = job.stdout.plain
+        drains = out.drains
+    assert _teardown(job.events)[-5:] == [
+        ("send", b"Q\n"), ("wait", 0.5), ("connect", (addr, 443)),
+        ("sock_close",), ("wait", 1.0)]
+    assert ("close",) not in job.events
+    assert out.drains == drains + 1
+    assert ep.received() == b""
+    said = " ".join(fake_shim.texts(fake_shim.TE_LL_RING))
+    assert "may still listen" not in said
+
+
+def _lines(size):
+    """*size* bytes of the lines nap-ts writes (each starts with 0)."""
+    line = b"0" + b"5" * 62 + b"\n"
+    return (line * (size // len(line) + 1))[:size]
+
+
+def _connections(events):
+    return len([e for e in events if e[0] == "connect"])
+
+
+@pytest.mark.parametrize("session", [False, True],
+                         ids=["no_client", "client_connected"])
+@pytest.mark.parametrize(("unread", "connections"), [
+    (0, 1), (4096, 2), (16 * 1024 - 2, 2), (16 * 1024, 2), (40960, 4),
+    (64 * 1024 - 2, 5), (64 * 1024, 5)])
+def test_server_teardown_reads_away_what_was_never_read(
+        session, unread, connections, monkeypatch, fake_shim):  # noqa: F811
+    """A session that ended or stalled before s_server read all of its
+    writes leaves them in its input, ahead of the Q: a read that starts
+    with them sends the Q as data.  Each connection has s_server read
+    16 KiB once and fail the handshake, until a Q is read alone; a full
+    input does not take the first Q at all.  In a session s_server reads
+    its input at once and ends on the Q.  (No client ever and the client
+    gone are one state here: s_server at its accept().)"""
+    now = [100.0]
+    monkeypatch.setattr("pyte.tools._tlsresult.time.monotonic",
+                        lambda: now[0])
+    monkeypatch.setattr("pyte.tools._tlsresult.time.sleep",
+                        lambda s: now.__setitem__(0, now[0] + s))
+    job = _AcceptingJob(unread=_lines(unread) if not session else b"",
+                        session=session, now=now)
+    pco = _SockPco(job)
+    with openssl.server(pco, ServerOpts(host="192.0.2.1", cert="c", key="k",
+                                        www=False)):
+        if session:
+            job.stdin.send(_lines(unread))      # read at once, as written
+    assert job.stdin.ended
+    assert _connections(job.events) == (0 if session else connections)
+    assert _connections(job.events) <= openssl._END_ROUNDS
+    assert ("close",) not in job.events
+    assert now[0] - 100.0 <= openssl._END_BOUND
+    said = " ".join(fake_shim.texts(fake_shim.TE_LL_RING))
+    assert "may still listen" not in said
+
+
+def test_server_teardown_is_bounded_for_a_server_that_reads_nothing(
+        monkeypatch, fake_shim):  # noqa: F811
+    """s_server stalled in its own write to a client that reads nothing
+    reads no input and takes no connection: the teardown gives up after
+    its rounds, within its time bound, and says so once."""
+    now = [100.0]
+    monkeypatch.setattr("pyte.tools._tlsresult.time.monotonic",
+                        lambda: now[0])
+    monkeypatch.setattr("pyte.tools._tlsresult.time.sleep",
+                        lambda s: now.__setitem__(0, now[0] + s))
+    job = _AcceptingJob(unread=_lines(64 * 1024), stuck=True, now=now)
+    pco = _SockPco(job)
+    with openssl.server(pco, ServerOpts(host="192.0.2.1", cert="c", key="k",
+                                        www=False)):
+        pass
+    assert not job.stdin.ended
+    assert 0 < _connections(job.events) <= openssl._END_ROUNDS
+    assert now[0] - 100.0 <= openssl._END_BOUND + 0.1
+    said = fake_shim.texts(fake_shim.TE_LL_RING)
+    assert len([t for t in said if "may still listen" in t]) == 1
+
+
+def test_server_teardown_connections_are_not_logged(fake_shim):  # noqa: F811
+    """Each RPC of a teardown connection (socket, connect, close) is
+    alone in a block that keeps it out of the log."""
+    job = _AcceptingJob(unread=_lines(4096))
+    pco = _SockPco(job)
+    with openssl.server(pco, ServerOpts(host="192.0.2.1", cert="c", key="k",
+                                        www=False)):
+        pass
+    assert _connections(job.events) == 2
+    assert pco.loud == 0 and pco.silent == 3 * 2
+
+
+def test_server_teardown_without_an_ipv4_address_writes_the_quit_alone(
+        fake_shim):  # noqa: F811
+    """pyte's RPC sockets are IPv4 alone: a server on a name or an IPv6
+    address gets no connection, and one that did not end is said."""
+    job = _AcceptingJob()
+    pco = _SockPco(job)
+    with openssl.server(pco, ServerOpts(host="srv.example", cert="c",
+                                        key="k", www=False)):
+        pass
+    assert _connections(job.events) == 0
+    assert job.stdin.sent == [b"Q\n"]
+    said = " ".join(fake_shim.texts(fake_shim.TE_LL_RING))
+    assert "may still listen" in said
+
+
+class _DeadInput(_Stdin):
+    """An input whose writes fail as the agent's RPC server died."""
+
+    def send(self, data):
+        from pyte.errors import TeError
+        raise TeError(0x5)
+
+
+def _serve_dead(job, error=None):
+    """Run a server whose input fails as a dead RPC server's does; the
+    block raises *error*.  The drains of its output before the end."""
+    drains = []
+    with openssl.server(_SockPco(job), ServerOpts(
+            host="192.0.2.1", cert="c", key="k", www=False)):
+        out, = job.stdout.plain
+        drains.append(out.drains)
+        if error is not None:
+            raise error
+    return drains
+
+
+def test_server_teardown_failure_does_not_replace_the_block_s_error(
+        fake_shim):  # noqa: F811
+    """A teardown that fails (a dead RPC server) is attached to the
+    block's own error, not raised in its place, and the output is read
+    once more all the same."""
+    job = _AcceptingJob()
+    job.stdin = _DeadInput(job.events)
+    with pytest.raises(RuntimeError, match="the block") as info:
+        _serve_dead(job, RuntimeError("the block"))
+    out, = job.stdout.plain
+    assert out.drains == 1
+    assert len(info.value.cleanup_errors) == 1
+
+
+def test_server_teardown_failure_is_raised_after_a_block_that_passed(
+        fake_shim):  # noqa: F811
+    from pyte.errors import TeError
+    job = _AcceptingJob()
+    job.stdin = _DeadInput(job.events)
+    with pytest.raises(TeError):
+        _serve_dead(job)
+    out, = job.stdout.plain
+    assert out.drains == 1
+
+
+def test_server_without_www_that_ends_on_its_quit_is_not_connected_to(
+        fake_shim):  # noqa: F811
+    """A server in a session reads the Q at once and ends."""
+    job = _Job()
+    pco = _SockPco(job)
+    with openssl.server(pco, ServerOpts(host="h", cert="c", key="k",
+                                        www=False)):
+        pass
+    assert job.stdin.sent == [b"Q\n"]
+    assert ("close",) not in job.events
+    assert not [e for e in job.events if e[0] == "connect"]
+
+
+def test_a_server_s_input_closed_while_it_lives_fails_the_test(
+        fake_shim):  # noqa: F811
+    """The fake pins the rule: TE's job manager frees a closed input
+    channel and writes into it when the job is destroyed."""
+    job = _Job()
+    with pytest.raises(AssertionError, match="live job"), \
+            openssl.server(_SockPco(job), ServerOpts(host="h", cert="c",
+                                                     key="k", www=False)):
+        job.stdin.close()
+
+
+def test_server_without_www_that_does_not_end_is_said(
+        fake_shim):  # noqa: F811
+    job = _AcceptingJob(stuck=True)
+    with openssl.server(_SockPco(job), ServerOpts(host="192.0.2.1", cert="c",
+                                                  key="k", www=False)):
+        pass
+    said = fake_shim.texts(fake_shim.TE_LL_RING)
+    assert [t for t in said if "may still listen" in t] == [
+        "The server on 192.0.2.1:443 (openssl s_server) did not end with "
+        "its block: it may still listen there"]
+
+
+def test_www_server_is_not_ended_by_its_input(fake_shim):  # noqa: F811
+    job = _Job()
+    with openssl.server(_Pco(job), ServerOpts(host="h", cert="c", key="k")):
+        pass
+    assert ("close",) not in job.events and job.stdin.sent == []
+
+
+# -- what release() answers ------------------------------------------------
+
+@pytest.mark.parametrize(("stdin", "answer"), [
+    (None, True),
+    (lambda events: _EndsAfter(events, 1), False),
+    (lambda events: _Busy(events, at=1), False)])
+def test_release_says_whether_all_its_writes_went(stdin, answer, monkeypatch,
+                                                  fake_shim):  # noqa: F811
+    job = _Job()
+    if stdin is not None:
+        job.stdin = stdin(job.events)
+    _clock(monkeypatch, job)
+    opts = ClientOpts(host="h", writes=(b"0a\n", b"0b\n"), hold=True,
+                      timeout=2.0)
+    with openssl.run(_Pco(job), opts) as c:
+        assert c.release() is answer
+        c.wait()
+
+
+def test_release_of_a_request_says_whether_it_went(fake_shim):  # noqa: F811
+    job = _Job()
+    with openssl.run(_Pco(job), ClientOpts(host="h", hold=True)) as c:
+        assert c.release() is True
+        c.wait()
+    job = _Job()
+    job.stdin = _EndsAfter(job.events, 0)
+    with openssl.run(_Pco(job), ClientOpts(host="h", hold=True)) as c:
+        assert c.release() is False
+        c.wait()
+
+
+def test_release_with_no_handshake_writes_nothing_and_says_so(
+        fake_shim):  # noqa: F811
+    job = _Job(JobStatus(StatusKind.EXITED, 1), ready="ended")
+    with openssl.run(_Pco(job), ClientOpts(host="h", hold=True,
+                                           writes=(b"0a\n",))) as c:
+        assert c.release() is False
+        c.wait()
+    assert job.stdin.sent == []

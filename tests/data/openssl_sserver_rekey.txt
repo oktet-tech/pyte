@@ -1,0 +1,22 @@
+Using default temp DH parameters
+ACCEPT
+-----BEGIN SSL SESSION PARAMETERS-----
+MIGEAgEBAgIDBAQCEwIEICDdFinUE0H/mB6H9jGEqnucsJDG7VJYEN9Ct9kzS6ft
+BDB8zb48NLXWCziVwiorI573ewccWcj6p0O9xY8v8LT9RvCc2u/qv8LrrdaQj9UG
+hRehBgIEax95AqIEAgIcIKQGBAQBAAAArgcCBQCmrLnWswQCAhHs
+-----END SSL SESSION PARAMETERS-----
+Shared ciphers:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256
+Signature Algorithms: id-ml-dsa-65:id-ml-dsa-87:id-ml-dsa-44:ECDSA+SHA256:ECDSA+SHA384:ECDSA+SHA512:ed25519:ed448:ecdsa_brainpoolP256r1_sha256:ecdsa_brainpoolP384r1_sha384:ecdsa_brainpoolP512r1_sha512:rsa_pss_pss_sha256:rsa_pss_pss_sha384:rsa_pss_pss_sha512:RSA-PSS+SHA256:RSA-PSS+SHA384:RSA-PSS+SHA512:RSA+SHA256:RSA+SHA384:RSA+SHA512
+Shared Signature Algorithms: id-ml-dsa-65:id-ml-dsa-87:id-ml-dsa-44:ECDSA+SHA256:ECDSA+SHA384:ECDSA+SHA512:ed25519:ed448:ecdsa_brainpoolP256r1_sha256:ecdsa_brainpoolP384r1_sha384:ecdsa_brainpoolP512r1_sha512:rsa_pss_pss_sha256:rsa_pss_pss_sha384:rsa_pss_pss_sha512:RSA-PSS+SHA256:RSA-PSS+SHA384:RSA-PSS+SHA512:RSA+SHA256:RSA+SHA384:RSA+SHA512
+Supported groups: X25519MLKEM768:x25519:secp256r1:x448:secp384r1:secp521r1:ffdhe2048:ffdhe3072
+Shared groups: X25519MLKEM768:x25519:secp256r1:x448:secp384r1:secp521r1:ffdhe2048:ffdhe3072
+CIPHER is TLS_AES_256_GCM_SHA384
+This TLS version forbids renegotiation.
+0c1
+Read BLOCK
+0c2
+Read BLOCK
+0c3
+SSL_do_handshake -> 1
+SSL_do_handshake -> 1
+DONE

@@ -1,0 +1,124 @@
+CONNECTED(00000003)
+---
+Certificate chain
+ 0 s:CN=t
+   i:CN=t
+   a:PKEY: EC, (prime256v1); sigalg: ecdsa-with-SHA256
+   v:NotBefore: Dec 14 04:49:25 2026 GMT; NotAfter: Dec 16 04:49:25 2026 GMT
+---
+Server certificate
+-----BEGIN CERTIFICATE-----
+MIIBbDCCAROgAwIBAgIUd1dg18wNWPy+6m7oFdmsnI5qEU0wCgYIKoZIzj0EAwIw
+DDEKMAgGA1UEAwwBdDAeFw0yNjEyMTQwNDQ5MjVaFw0yNjEyMTYwNDQ5MjVaMAwx
+CjAIBgNVBAMMAXQwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASdS1MHTMZ/Z0Eq
+IYNnVPMSG0M4Jug3f3XwzZNdWjz/i8ovnVQKWR7Q2aCRCv/RJYWoFqCJbI4ksTAF
++FA4Fku1o1MwUTAdBgNVHQ4EFgQUcSkRb7uzi94dJoHXrq7AxphwcTgwHwYDVR0j
+BBgwFoAUcSkRb7uzi94dJoHXrq7AxphwcTgwDwYDVR0TAQH/BAUwAwEB/zAKBggq
+hkjOPQQDAgNHADBEAiBCSSuFGJ4OIxuiI/VhRvBeGHiI3r3cSX11LUVzzqfm9AIg
+aVdfjJosP5J+o/GAGqLal2zSxDGrg0DRVGrRT/PEFPI=
+-----END CERTIFICATE-----
+subject=CN=t
+issuer=CN=t
+---
+No client certificate CA names sent
+Peer signing digest: SHA256
+Peer signature type: ecdsa_secp256r1_sha256
+Negotiated TLS1.3 group: X25519MLKEM768
+---
+SSL handshake has read 1827 bytes and written 1540 bytes
+Verification error: self-signed certificate
+---
+New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384
+Protocol: TLSv1.3
+Server public key is 256 bit
+This TLS version forbids renegotiation.
+Compression: NONE
+Expansion: NONE
+No ALPN negotiated
+Early data was not sent
+Verify return code: 18 (self-signed certificate)
+---
+---
+Post-Handshake New Session Ticket arrived:
+SSL-Session:
+    Protocol  : TLSv1.3
+    Cipher    : TLS_AES_256_GCM_SHA384
+    Session-ID: C0CF1EF2743654B207C434E966F8F08B2D308960A83480042D8838413726033D
+    Session-ID-ctx: 
+    Resumption PSK: E57B3742E46C70A59AF1CCF86D87BF6F3FDFFFB864B3AC2DD696B80976171E8E0281381F5534437D1D8E64D438346AD1
+    PSK identity: None
+    PSK identity hint: None
+    SRP username: None
+    TLS session ticket lifetime hint: 7200 (seconds)
+    TLS session ticket:
+    0000 - 8a 2f d1 c4 29 22 0a 72-0c 6c f0 fd a2 21 ef 47   ./..)".r.l...!.G
+    0010 - 0b ef 2c b5 b7 d4 c3 52-08 59 8f d1 72 33 c9 d2   ..,....R.Y..r3..
+    0020 - dd 81 99 f4 88 c6 4b ce-a0 37 b3 a1 fa 63 77 80   ......K..7...cw.
+    0030 - bc da 14 51 39 3b 78 81-cb c9 84 20 c4 92 8e e2   ...Q9;x.... ....
+    0040 - 1d 7b 27 88 5d ca fc ab-6a 7b 10 59 de 91 1d bc   .{'.]...j{.Y....
+    0050 - be ff 3e 4f 21 34 a0 07-47 96 8e be a4 c3 82 92   ..>O!4..G.......
+    0060 - a4 d4 7b 3c bc 19 c2 98-a7 98 86 6f d1 2c e4 d9   ..{<.......o.,..
+    0070 - 3d a5 26 02 70 1f 5d d6-16 d9 58 f3 0a f1 d8 4e   =.&.p.]...X....N
+    0080 - f9 c1 ae 6c 87 70 98 34-92 1b ed 8c e4 fb ac b1   ...l.p.4........
+    0090 - cf c5 73 61 f6 51 80 6c-e8 af 79 dc 5b 8d 9a 35   ..sa.Q.l..y.[..5
+    00a0 - 6e 82 9b be 6d 9a fa ab-12 69 5c 65 dd 10 25 74   n...m....i\e..%t
+    00b0 - 54 d5 38 3b d3 4d b8 c7-64 4d 88 97 e5 23 e3 4f   T.8;.M..dM...#.O
+    00c0 - d2 13 8a a7 d7 02 48 cc-26 7f 66 3f 79 dd 92 11   ......H.&.f?y...
+
+    Start Time: 1797224706
+    Timeout   : 7200 (sec)
+    Verify return code: 18 (self-signed certificate)
+    Extended master secret: no
+    Max Early Data: 0
+---
+read R BLOCK
+---
+Post-Handshake New Session Ticket arrived:
+SSL-Session:
+    Protocol  : TLSv1.3
+    Cipher    : TLS_AES_256_GCM_SHA384
+    Session-ID: B69A0FE4DD030AD248E37E0C7CA701516C3690FB442272A13E8496511BFA56AC
+    Session-ID-ctx: 
+    Resumption PSK: 7CCDBE3C34B5D60B3895C22A2B239EF77B071C59C8FAA743BDC58F2FF0B4FD46F09CDAEFEABFC2EBADD6908FD5068517
+    PSK identity: None
+    PSK identity hint: None
+    SRP username: None
+    TLS session ticket lifetime hint: 7200 (seconds)
+    TLS session ticket:
+    0000 - 8a 2f d1 c4 29 22 0a 72-0c 6c f0 fd a2 21 ef 47   ./..)".r.l...!.G
+    0010 - 67 55 47 b7 f9 49 03 f4-58 27 44 9c 9f bf 86 cd   gUG..I..X'D.....
+    0020 - 64 13 22 6d 25 43 8d 2b-e7 e7 b8 84 14 41 75 0f   d."m%C.+.....Au.
+    0030 - fe 04 54 b1 0d 85 88 3f-ff 75 31 6a 28 45 3e 22   ..T....?.u1j(E>"
+    0040 - 3d c4 4f 6e ba 10 01 cf-76 a8 9e c0 7c c4 05 41   =.On....v...|..A
+    0050 - d4 2b e7 15 de a6 e7 a2-7d b0 e2 a3 65 cd bb c1   .+......}...e...
+    0060 - 35 c4 31 23 32 72 25 69-93 7c 12 99 30 64 d9 6d   5.1#2r%i.|..0d.m
+    0070 - 04 38 e5 30 dc 28 2d 06-50 96 6a 8a 61 06 73 71   .8.0.(-.P.j.a.sq
+    0080 - 50 12 32 f8 68 d8 b2 59-9b 73 82 85 54 0f 3f 84   P.2.h..Y.s..T.?.
+    0090 - 8d 8c af 56 e7 5b 6c 84-aa ae 7a 9e 92 de 5d a5   ...V.[l...z...].
+    00a0 - 3c 9d a8 37 5f 04 83 af-ff 56 e7 cd 1a f2 c3 74   <..7_....V.....t
+    00b0 - 86 d8 62 d8 1d b4 e2 7b-67 45 c8 87 b5 3b 57 d2   ..b....{gE...;W.
+    00c0 - 6f c4 20 c9 a1 16 8c 24-1b ba 6f b6 9d d2 78 1b   o. ....$..o...x.
+
+    Start Time: 1797224706
+    Timeout   : 7200 (sec)
+    Verify return code: 18 (self-signed certificate)
+    Extended master secret: no
+    Max Early Data: 0
+---
+read R BLOCK
+read R BLOCK
+0s1
+read R BLOCK
+0s2
+read R BLOCK
+0s3
+--- stderr ---
+Connecting to 127.0.0.1
+depth=0 CN=t
+verify error:num=18:self-signed certificate
+verify return:1
+depth=0 CN=t
+verify return:1
+KEYUPDATE
+KEYUPDATE
+DONE

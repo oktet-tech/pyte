@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 from pyte.errors import TeError
 from pyte.errors import TimeoutError as TeTimeoutError
-from pyte.job import TE_EPIPE, StatusKind
+from pyte.job import TE_EAGAIN, TE_EPIPE, StatusKind
 from pyte.tools import _tool
 
 if TYPE_CHECKING:
@@ -205,18 +205,18 @@ class ClientHandle(_tool.ToolHandle):
 
         False, said in the log, when the tool ended first or printed
         none within *timeout* (the run's time limit when None).  Only a
-        run with ``hold`` or ``commands`` has the line to wait for
-        (anything else is a RuntimeError).  The answer is kept: asked
-        again, it is the same, and :meth:`release` of a run with
-        commands does not wait a second time.
+        run with ``hold``, ``commands`` or ``writes`` has the line to
+        wait for (anything else is a RuntimeError).  The answer is
+        kept: asked again, it is the same, and :meth:`release` of a run
+        with commands or writes does not wait a second time.
         """
         return self._handshake_line(timeout, "No handshake line from")
 
     def _handshake_line(self, timeout, what: str) -> bool:
         if self._up is None:
-            raise RuntimeError(f"{self.tool} was run without hold or "
-                               "commands: it has no handshake line to "
-                               "wait for")
+            raise RuntimeError(f"{self.tool} was run without hold, "
+                               "commands or writes: it has no handshake "
+                               "line to wait for")
         if self._handshake is None:
             self._handshake = _handshake_over(
                 self._up, self.tool,
@@ -224,17 +224,24 @@ class ClientHandle(_tool.ToolHandle):
                 what=what)
         return self._handshake
 
-    def release(self) -> None:
-        """Write the held request (after the commands, if any), as a
-        run that was not held does.  Once only: a second call is a
-        RuntimeError."""
+    def release(self) -> bool:
+        """Write the held request (after the commands, if any), or the
+        writes, as a run that was not held does.  Once only: a second
+        call is a RuntimeError.
+
+        True when all of it was written.  False when not: the
+        handshake was not over in time (nothing was written), or the
+        tool took no more input (it had ended, or its input stayed
+        full past the bound), which the log says in one line; the rest
+        was not written then.  A caller may ignore the answer: the run
+        goes on the same either way."""
         if self._release_with is None:
             raise RuntimeError(f"{self.tool} was not run with hold")
         if self._released:
             raise RuntimeError(f"{self.tool} has released its request "
                                "already")
         self._released = True
-        self._release_with(self)
+        return self._release_with(self)
 
     def _await_end(self, timeout) -> None:
         """Wait for the client to end within *timeout*, closing its input
@@ -326,12 +333,18 @@ class ClientHandle(_tool.ToolHandle):
 #: Seconds the client has to take one in-session command before the
 #: next write: s_client reads a command only at the start of a read.
 COMMAND_PAUSE = 1.0
+#: Seconds between two tries of a write the tool's input was not ready
+#: for, and how long a write waits for it by default.
+INPUT_RETRY = 0.05
+INPUT_WAIT = 10.0
 
 
 @contextmanager
 def run_client(pco: RpcServer, program: str, opts, handle_cls,
                commands: tuple[bytes, ...] = (),
-               prefix: tuple[str, ...] = (), ready: str | None = None):
+               prefix: tuple[str, ...] = (), ready: str | None = None,
+               writes: tuple[bytes, ...] = (),
+               write_commands: frozenset[bytes] = frozenset()):
     """Run a TLS client tool; yield its handle.
 
     The tool runs as a quiet job (:meth:`pyte.job.Job.create`): its
@@ -358,18 +371,28 @@ def run_client(pco: RpcServer, program: str, opts, handle_cls,
     reading.  The wait counts in the run's time limit: the handle's
     default timeout is what is left of it (at least a second).
 
+    With *writes*, they are written in place of the commands and the
+    request, once the handshake is over as above, by
+    :func:`_send_writes`: those in *write_commands* are commands, each
+    alone in a read of the tool.
+
+    Every write (request, command or one of the writes) that the
+    tool's full input refuses waits up to ``opts.timeout`` for it to
+    take it (:func:`_send_request`); one still refused by then ends the
+    writing, said in the log, and the run goes on to its reading.
+
     With ``opts.hold`` nothing is written at launch: the session is
     kept open while the test does something else (a good session beside
     a bad one), until :meth:`ClientHandle.release` writes the commands
-    and the request as above; :meth:`ClientHandle.handshake_over` says
-    when the handshake is done, and ``wait()`` before ``release()`` is a
-    RuntimeError.  Held with early data is a ValueError (the data goes
-    at launch).
+    and the request (or the writes) as above;
+    :meth:`ClientHandle.handshake_over` says when the handshake is done,
+    and ``wait()`` before ``release()`` is a RuntimeError.  Held with
+    early data is a ValueError (the data goes at launch).
     """
     hold = getattr(opts, "hold", False)
-    if (commands or hold) and ready is None:
-        raise ValueError("commands and hold need the line that ends the "
-                         "handshake")
+    if (commands or hold or writes) and ready is None:
+        raise ValueError("commands, writes and hold need the line that "
+                         "ends the handshake")
     if hold and opts.early_data:
         raise ValueError("hold cannot be used with early data")
 
@@ -381,25 +404,37 @@ def run_client(pco: RpcServer, program: str, opts, handle_cls,
                                        readable=True)
         up = job.stdout.attach_filter(name=f"{program}_handshake",
                                       readable=True, regex=ready) \
-            if commands or hold else None
+            if commands or hold or writes else None
         answered = job.stdout.attach_filter(name=f"{program}_answered",
                                             readable=True, regex=opts.end) \
             if opts.end else None
         return out, err, up, answered
 
-    def _write(c):
+    def _write(c) -> bool:
         """What the run writes: the request, with the commands before
-        it once the handshake is over."""
-        if not commands:
-            _send_request(job, c.tool, opts.request)
-            return
+        it once the handshake is over; or the writes, once it is over.
+        True when all of it was written."""
+        full = opts.timeout     # how long a write waits for a full input
+        if not (commands or writes):
+            return _send_request(job, c.tool, opts.request, wait=full)
         start = time.monotonic()
-        if c._handshake_line(opts.timeout, "No command was sent to"):
-            for command in commands:
-                _send_request(job, c.tool, command)
-                time.sleep(COMMAND_PAUSE)
-            _send_request(job, c.tool, opts.request)
+        what = "Nothing was written to" if writes else \
+            "No command was sent to"
+        done = False
+        if c._handshake_line(opts.timeout, what):
+            if writes:
+                done = _send_writes(job, c.tool, writes, write_commands,
+                                    wait=full)
+            else:
+                done = True
+                for command in commands:
+                    done = _send_request(job, c.tool, command,
+                                         wait=full) and done
+                    time.sleep(COMMAND_PAUSE)
+                done = _send_request(job, c.tool, opts.request,
+                                     wait=full) and done
         c.default_timeout = c._remaining(opts.timeout, start)
+        return done
 
     argv = [*prefix, program, *opts.argv()]
     job, (out, err, up, answered) = _tool.launch(
@@ -432,16 +467,61 @@ def _handshake_over(up, tool: str, timeout: float,
     return True
 
 
-def _send_request(job, tool: str, request: bytes) -> None:
+def _send_request(job, tool: str, request: bytes, *,
+                  wait: float = INPUT_WAIT, say: bool = True) -> bool:
     """Write *request* to the client's input.  A client that ended
     before it took it (a refused or reset session, a quick exit) has
-    closed its input: what it printed and its status are the reading.
-    Any other failure is raised (a quiet job has said it)."""
+    closed its input: what it printed and its status are the reading,
+    and the answer is False.
+
+    An input the agent refuses the write to as not ready (TE_EAGAIN:
+    it marks the input ready again only once it sees the pipe writable,
+    so a full pipe, a tool that reads nothing more, keeps it so) is
+    tried again every ``INPUT_RETRY`` seconds for *wait* seconds.  One
+    still full by then answers False as an ended client does, said in
+    one line: the tool took no more input.  With *say* False neither
+    answer is said (the caller says what it means).  Any other failure
+    is raised (a quiet job has said it)."""
     from pyte import log
-    try:
-        job.stdin.send(request)
-    except TeError as err:
-        if err.code != TE_EPIPE:
-            raise               # said by the job, raised to the caller
-        log.ring(f"{tool} took no input: it had ended before the request "
-                 "was sent")
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            job.stdin.send(request)
+            return True
+        except TeError as err:
+            if err.code == TE_EAGAIN:
+                if time.monotonic() < deadline:
+                    time.sleep(INPUT_RETRY)
+                    continue
+                if say:
+                    log.ring(f"The input of {tool} stayed full for "
+                             f"{wait:g} s: nothing more was written to it")
+                return False
+            if err.code != TE_EPIPE:
+                raise           # said by the job, raised to the caller
+            if say:
+                log.ring(f"{tool} took no input: it had ended before the "
+                         "request was sent")
+            return False
+
+
+def _send_writes(job, tool: str, writes: tuple[bytes, ...],
+                 commands: frozenset[bytes], *,
+                 wait: float = INPUT_WAIT) -> bool:
+    """Write each of *writes* to the tool's input, one write each, in
+    order.  Those in *commands* are in-session commands, which the tool
+    takes only alone at the start of a read (a command read with data
+    is data, data read after a command is dropped; host test): a
+    ``COMMAND_PAUSE`` goes between a command and the write before it or
+    after it.  Data goes back to back, the tool reading each write long
+    before the next (one RPC each).  A write its full input refuses
+    waits up to *wait* seconds for it (see :func:`_send_request`).
+    False when the tool had ended, or its input stayed full, before
+    all was written (said once in the log): nothing more is written to
+    it."""
+    for i, data in enumerate(writes):
+        if i and (data in commands or writes[i - 1] in commands):
+            time.sleep(COMMAND_PAUSE)
+        if not _send_request(job, tool, data, wait=wait):
+            return False
+    return True
