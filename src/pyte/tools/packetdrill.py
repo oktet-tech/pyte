@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import enum
 import re
+import signal
 import time
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
@@ -236,6 +237,7 @@ def _command(program: str, argv: list[str], cwd: str | None,
     ``sh -c 'cd "$1" && shift && exec "$@"' sh CWD PROGRAM ARGS...``,
     with ``PATH="$1:$PATH"`` ahead of the ``cd`` for *path*.
     """
+    path = path or None         # "" would put the current directory on PATH
     if cwd is None and path is None:
         return program, argv
     script = ""
@@ -308,8 +310,10 @@ class Packetdrill(_tool.ToolHandle):
         from pyte import log
         out = self._stdout_filter.read_all(timeout=timeout)
         err = self._stderr_filter.read_all(timeout=timeout)
-        log.ring(f"packetdrill stdout:\n{out}")
-        log.ring(f"packetdrill stderr:\n{err}")
+        if out:
+            log.ring(f"packetdrill stdout:\n{out}")
+        if err:
+            log.ring(f"packetdrill stderr:\n{err}")
         sep = "" if out.endswith("\n") or not out else "\n"
         return f"{out}{sep}{err}"
 
@@ -323,6 +327,10 @@ class Packetdrill(_tool.ToolHandle):
         """No exit status is an error here (wait_silent() uses this)."""
 
 
+#: How long close() gives the server to end on SIGTERM, seconds.
+_TERM_WAIT = 5.0
+
+
 class Server:
     """A running wire server (the SERVER half); made by :func:`serve`."""
 
@@ -332,40 +340,89 @@ class Server:
         self._filters = (stdout_filter, stderr_filter)
         self._text = ["", ""]
         self._closed = False
+        self._exited = False
+        self._stopped = False
+        self._destroyed = False
+
+    def alive(self) -> bool:
+        """True while the server's job has not exited; never blocks."""
+        if self._closed or self._destroyed:
+            return False
+        if self._exited:
+            return False
+        try:
+            self._job.wait(timeout=0)
+        except TeTimeoutError:
+            return True
+        self._exited = True
+        return False
 
     def listening(self) -> bool:
-        """Whether the server listens on TCP 8081 now (a short ``ss
-        -ltn`` on the agent; never waits for it)."""
-        done = self._pco.run("ss", ["-ltn"], quiet=True)
+        """Whether this server listens on TCP 8081 now.
+
+        True only while the server's own job runs and a listener on the
+        port exists, so a server half left by an earlier run does not
+        count.  Asks ``ss -ltn`` on the agent in a quiet job that logs
+        nothing, and never waits for the server.
+        """
+        if not self.alive():
+            return False
+        done = self._pco.run("ss", ["-ltn"], quiet=True, log_level=None)
         return bool(_LISTENER.search(done.stdout))
+
+    def _drain(self) -> None:
+        from pyte import log
+        for i, (name, flt) in enumerate(zip(
+                ("stdout", "stderr"), self._filters)):
+            new = "".join(m.data for m in flt.drain())
+            if new:
+                log.ring(f"packetdrill server {name}:\n{new}")
+                self._text[i] += new
 
     def output(self) -> str:
         """What the server has printed so far, stdout then stderr.
 
         After close() the last text is returned as it is.
         """
-        from pyte import log
         if not self._closed:
-            for i, (name, flt) in enumerate(zip(
-                    ("stdout", "stderr"), self._filters)):
-                new = "".join(m.data for m in flt.drain())
-                if new:
-                    log.ring(f"packetdrill server {name}:\n{new}")
-                    self._text[i] += new
+            self._drain()
         out, err = self._text
         sep = "" if out.endswith("\n") or not out else "\n"
         return f"{out}{sep}{err}"
 
+    def _terminate(self) -> None:
+        """SIGTERM, wait for the exit, kill only what does not end."""
+        with suppress(TeError):     # a job that ended needs no stopping
+            self._job.stop(timeout=_TERM_WAIT, signal=signal.SIGTERM)
+        try:
+            self._job.wait(timeout=_TERM_WAIT)
+        except TeTimeoutError:
+            self._job.stop(timeout=_TERM_WAIT, signal=signal.SIGKILL)
+        except TeError:
+            pass
+
     def close(self) -> None:
-        """Read the last of the output, stop the server, destroy its job."""
+        """Stop the server, read what it said, destroy its job.
+
+        The server is asked to end with SIGTERM (it removes its firewall
+        rules then) and given a few seconds; only a server that does not
+        end is killed.  The output is read before and after the stop.
+        A failed step is repeated by the next call, the done ones are
+        not.
+        """
         if self._closed:
             return
         with suppress(TeError):
-            self.output()
-        self._closed = True
+            self._drain()
+        if not self._stopped:
+            self._terminate()
+            self._stopped = True
         with suppress(TeError):
-            self._job.stop()
-        self._job.destroy()
+            self._drain()
+        if not self._destroyed:
+            self._job.destroy()
+            self._destroyed = True
+        self._closed = True
 
 
 def _launch(pco, program, argv, cwd, path):
@@ -406,6 +463,15 @@ def serve(pco, *, wire_server_dev: str, program: str = "packetdrill",
     """Run the wire server (SERVER); yield a :class:`Server`.
 
     Wait for ``Server.listening()`` before starting the CLIENT half.
+
+    The server half removes its firewall rules only when its client
+    ends (or when it gets SIGTERM), so it is closed after the client
+    has ended: nest :func:`run` inside ``serve()``::
+
+        with packetdrill.serve(srv, wire_server_dev="eth1") as s:
+            wait_for(s.listening)
+            with packetdrill.run(pco, opts) as p:
+                res = p.wait()
     """
     argv = Opts(Mode.SERVER, wire_server_dev=wire_server_dev).to_argv()
     job, (out, err) = _launch(pco, program, argv, None, path)

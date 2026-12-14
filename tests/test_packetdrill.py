@@ -158,6 +158,9 @@ def test_parse_passed_empty_fixture():
 
 # -- running ----------------------------------------------------------------
 
+import signal as signal_mod  # noqa: E402
+
+from pyte.errors import TeError  # noqa: E402
 from pyte.errors import TimeoutError as TeTimeoutError  # noqa: E402
 from pyte.job import JobStatus, StatusKind  # noqa: E402
 from pyte.testing import fake_shim  # noqa: E402,F401
@@ -184,31 +187,53 @@ class _Filter:
 class _Chan:
     def __init__(self, text=""):
         self.text = text
+        self.flt = None
 
     def attach_filter(self, name=None, readable=False, **kw):
-        return _Filter(self.text)
+        self.flt = _Filter(self.text)
+        return self.flt
 
 
 class _Job:
+    """A fake job.  hang: runs until stopped.  ignore_term: SIGTERM does
+    not end it (only SIGKILL).  exit_out: printed while exiting."""
+
     def __init__(self, status=JobStatus(StatusKind.EXITED, 0), out="",
-                 err="", hang=False):
+                 err="", hang=False, ignore_term=False, exit_out="",
+                 stop_fails=0, destroy_fails=0):
         self.status, self.hang = status, hang
+        self.ignore_term, self.exit_out = ignore_term, exit_out
+        self.stop_fails, self.destroy_fails = stop_fails, destroy_fails
         self.stdout, self.stderr = _Chan(out), _Chan(err)
         self.events = []
+        self.signals = []
+        self.waits = []
 
     def start(self):
         self.events.append("start")
 
     def wait(self, timeout=None):
-        if self.hang and "stop" not in self.events:
+        self.waits.append(timeout)
+        if self.hang:
             raise TeTimeoutError(1, "wait")
         return self.status
 
-    def stop(self, *a, **k):
+    def stop(self, timeout=None, signal=signal_mod.SIGTERM):
         self.events.append("stop")
+        self.signals.append(signal)
+        if self.stop_fails:
+            self.stop_fails -= 1
+            raise TeError(1, "stop")
+        if signal == signal_mod.SIGKILL or not self.ignore_term:
+            self.hang = False
+            if self.exit_out and self.stdout.flt is not None:
+                self.stdout.flt.text += self.exit_out
 
     def destroy(self, *a, **k):
         self.events.append("destroy")
+        if self.destroy_fails:
+            self.destroy_fails -= 1
+            raise TeError(1, "destroy")
 
 
 class _Done:
@@ -221,6 +246,7 @@ class _Pco:
         self.job_ = job
         self.calls = []
         self.ran = []
+        self.ran_kw = []
         self.ss = ss
 
     def job(self, program, args=None, env=None, stdin=False, quiet=False):
@@ -229,6 +255,7 @@ class _Pco:
 
     def run(self, program, args=None, **kw):
         self.ran.append((program, args))
+        self.ran_kw.append(kw)
         return _Done(self.ss)
 
 
@@ -316,10 +343,10 @@ def test_serve_argv(fake_shim):  # noqa: F811
 def test_serve_listening_looks_at_ss(fake_shim):  # noqa: F811
     ss = ("State  Recv-Q Send-Q Local Address:Port\n"
           "LISTEN 0      5      0.0.0.0:8081  0.0.0.0:*\n")
-    with packetdrill.serve(_Pco(_Job(), ss=ss),
+    with packetdrill.serve(_Pco(_Job(hang=True), ss=ss),
                            wire_server_dev="eth1") as s:
         assert s.listening()
-    pco = _Pco(_Job(), ss="LISTEN 0 5 0.0.0.0:80801 0.0.0.0:*\n")
+    pco = _Pco(_Job(hang=True), ss="LISTEN 0 5 0.0.0.0:80801 0.0.0.0:*\n")
     with packetdrill.serve(pco, wire_server_dev="eth1") as s:
         assert not s.listening()
     assert pco.ran == [("ss", ["-ltn"])]
@@ -331,3 +358,82 @@ def test_serve_output_collects_so_far(fake_shim):  # noqa: F811
         assert s.output() == "up\noops\n"
         assert s.output() == "up\noops\n"     # kept, not lost on re-read
     assert s.output() == "up\noops\n"
+
+
+def test_listening_is_quiet(fake_shim):  # noqa: F811
+    ss = "LISTEN 0 5 0.0.0.0:8081 0.0.0.0:*\n"
+    for text in (ss, ""):
+        pco = _Pco(_Job(hang=True), ss=text)
+        with packetdrill.serve(pco, wire_server_dev="eth1") as s:
+            s.listening()
+        assert pco.ran_kw == [{"quiet": True, "log_level": None}]
+
+
+def test_listening_false_when_job_exited(fake_shim):  # noqa: F811
+    ss = "LISTEN 0 5 0.0.0.0:8081 0.0.0.0:*\n"
+    pco = _Pco(_Job(JobStatus(StatusKind.EXITED, 1)), ss=ss)
+    with packetdrill.serve(pco, wire_server_dev="eth1") as s:
+        assert not s.alive()
+        assert not s.listening()     # a stale listener is not ours
+    pco = _Pco(_Job(hang=True), ss=ss)
+    with packetdrill.serve(pco, wire_server_dev="eth1") as s:
+        assert s.alive() and s.listening()
+
+
+def test_empty_channel_not_logged(fake_shim, monkeypatch):  # noqa: F811
+    from pyte import log
+    seen = []
+    monkeypatch.setattr(log, "ring", lambda msg: seen.append(msg))
+    job = _Job(err="oops\n")
+    with packetdrill.run(_Pco(job), _LOCAL) as p:
+        p.wait()
+    assert seen == ["packetdrill stderr:\noops\n"]
+    seen.clear()
+    with packetdrill.serve(_Pco(_Job(hang=True, out="up\n")),
+                           wire_server_dev="eth1") as s:
+        s.output()
+    assert seen == ["packetdrill server stdout:\nup\n"]
+
+
+def test_empty_path_is_no_path(fake_shim):  # noqa: F811
+    pco = _Pco(_Job())
+    with packetdrill.run(pco, _LOCAL, path=""):
+        pass
+    assert pco.calls[0][:2] == ("packetdrill", _LOCAL.to_argv())
+    pco = _Pco(_Job())
+    with packetdrill.run(pco, _LOCAL, path="", cwd="/srv"):
+        pass
+    assert "PATH" not in pco.calls[0][1][1]
+
+
+def test_server_close_terminates_then_drains(fake_shim):  # noqa: F811
+    job = _Job(hang=True, out="up\n", exit_out="Removing rules\n")
+    with packetdrill.serve(_Pco(job), wire_server_dev="eth1") as s:
+        pass
+    assert job.signals == [signal_mod.SIGTERM]
+    assert job.events[-2:] == ["stop", "destroy"]
+    assert s.output() == "up\nRemoving rules\n"
+
+
+def test_server_close_kills_what_ignores_term(fake_shim):  # noqa: F811
+    job = _Job(hang=True, ignore_term=True, exit_out="bye\n")
+    with packetdrill.serve(_Pco(job), wire_server_dev="eth1") as s:
+        pass
+    assert job.signals == [signal_mod.SIGTERM, signal_mod.SIGKILL]
+    assert s.output() == "bye\n"
+    assert all(t is not None and t <= 10 for t in job.waits if t != 0)
+
+
+def test_server_close_is_retryable(fake_shim):  # noqa: F811
+    job = _Job(hang=True, destroy_fails=1, exit_out="bye\n")
+    cm = packetdrill.serve(_Pco(job), wire_server_dev="eth1")
+    s = cm.__enter__()
+    with pytest.raises(TeError):
+        s.close()
+    s.close()           # the second call finishes the destroy
+    assert job.events.count("destroy") == 2
+    assert job.signals == [signal_mod.SIGTERM]     # not stopped twice
+    assert s.output() == "bye\n"
+    s.close()           # and now it is a no-op
+    assert job.events.count("destroy") == 2
+    cm.__exit__(None, None, None)
