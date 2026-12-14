@@ -29,13 +29,21 @@ matches one of the patterns below, in this order)::
     wire server / remote side closed       CONTROL
     error executing code / in Python code  CODE
     anything else, non-zero exit           OTHER
+
+Running: :func:`run` is LOCAL or CLIENT (one script, ends by itself),
+:func:`serve` is the SERVER half that waits for a CLIENT until closed.
+A failing script is a result of ``wait()``, never an exception.
 """
 from __future__ import annotations
 
 import enum
 import re
+import time
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 
+from pyte.errors import PacketdrillError, TeError
+from pyte.errors import TimeoutError as TeTimeoutError
 from pyte.tools import _tool
 
 
@@ -208,3 +216,198 @@ def parse_result(exited_ok: bool, text: str, server_text: str = "") -> Result:
             actual_packet = m_a.group(1)
     return Result(False, kind, int(m.group(1)) if m else None, message,
                   script_packet, actual_packet, text)
+
+
+# ---------------------------------------------------------------------------
+# running
+# ---------------------------------------------------------------------------
+
+#: The wire server's control port.
+WIRE_PORT = 8081
+_LISTENER = re.compile(rf":{WIRE_PORT}\b")
+
+
+def _command(program: str, argv: list[str], cwd: str | None,
+             path: str | None) -> tuple[str, list[str]]:
+    """The job's program and arguments.
+
+    Job.create has no working directory and a given environment
+    replaces the whole one, so *cwd* and *path* go through a shell:
+    ``sh -c 'cd "$1" && shift && exec "$@"' sh CWD PROGRAM ARGS...``,
+    with ``PATH="$1:$PATH"`` ahead of the ``cd`` for *path*.
+    """
+    if cwd is None and path is None:
+        return program, argv
+    script = ""
+    lead: list[str] = []
+    if path is not None:
+        script += 'PATH="$1:$PATH"; export PATH; shift; '
+        lead.append(path)
+    if cwd is not None:
+        script += 'cd "$1" && shift && '
+        lead.append(cwd)
+    script += 'exec "$@"'
+    return "sh", ["-c", script, "sh", *lead, program, *argv]
+
+
+class Packetdrill(_tool.ToolHandle):
+    """A running packetdrill (LOCAL or CLIENT) of one script.
+
+    Made by :func:`run`.  Both stdout and stderr are read (packetdrill
+    prints its errors on stderr) and logged at RING; ``wait()`` returns
+    a :class:`Result` whatever the exit status.
+    """
+
+    tool = "packetdrill"
+    error_cls = PacketdrillError
+    default_timeout = 120.0
+
+    def __init__(self, job, stdout_filter, stderr_filter):
+        super().__init__(job, stdout_filter)
+        self._stderr_filter = stderr_filter
+        self._timed_out = False
+        self._limit: float | None = None
+
+    def wait(self, timeout=_tool._USE_DEFAULT) -> Result:
+        """Wait for the script to end and classify what it printed.
+
+        A script still running at *timeout* is stopped and gives
+        ``ErrorKind.TIMEOUT`` with the output read so far, not an
+        exception.  ``Result.raw`` is stdout then stderr.
+        """
+        if self._report is not None:
+            return self._report
+        timeout = self._resolve_timeout(timeout)
+        self._limit = timeout
+        start = time.monotonic()
+        status = None
+        try:
+            status = self._job.wait(timeout=timeout)
+        except TeTimeoutError:
+            self._timed_out = True
+            with suppress(TeError):
+                self._job.stop()
+                self._stopped = True
+        try:
+            raw = self._read_output(self._remaining(timeout, start))
+        except TeTimeoutError:
+            # A stopped script whose output did not end: nothing to show.
+            if not self._timed_out:
+                raise
+            raw = ""
+        if self._timed_out:
+            self._report = Result(
+                False, ErrorKind.TIMEOUT, None,
+                f"The script did not end within {timeout:g} s", None, None,
+                raw)
+        else:
+            self._report = parse_result(status.ok, raw)
+        return self._report
+
+    def _read_output(self, timeout) -> str:
+        from pyte import log
+        out = self._stdout_filter.read_all(timeout=timeout)
+        err = self._stderr_filter.read_all(timeout=timeout)
+        log.ring(f"packetdrill stdout:\n{out}")
+        log.ring(f"packetdrill stderr:\n{err}")
+        sep = "" if out.endswith("\n") or not out else "\n"
+        return f"{out}{sep}{err}"
+
+    def _parse(self, raw):
+        return parse_result(True, raw)
+
+    def _check_status(self, status, raw) -> None:
+        """A failing script is a reading, not an error."""
+
+    def _fail_status(self, status, raw) -> None:
+        """No exit status is an error here (wait_silent() uses this)."""
+
+
+class Server:
+    """A running wire server (the SERVER half); made by :func:`serve`."""
+
+    def __init__(self, pco, job, stdout_filter, stderr_filter):
+        self._pco = pco
+        self._job = job
+        self._filters = (stdout_filter, stderr_filter)
+        self._text = ["", ""]
+        self._closed = False
+
+    def listening(self) -> bool:
+        """Whether the server listens on TCP 8081 now (a short ``ss
+        -ltn`` on the agent; never waits for it)."""
+        done = self._pco.run("ss", ["-ltn"], quiet=True)
+        return bool(_LISTENER.search(done.stdout))
+
+    def output(self) -> str:
+        """What the server has printed so far, stdout then stderr.
+
+        After close() the last text is returned as it is.
+        """
+        from pyte import log
+        if not self._closed:
+            for i, (name, flt) in enumerate(zip(
+                    ("stdout", "stderr"), self._filters)):
+                new = "".join(m.data for m in flt.drain())
+                if new:
+                    log.ring(f"packetdrill server {name}:\n{new}")
+                    self._text[i] += new
+        out, err = self._text
+        sep = "" if out.endswith("\n") or not out else "\n"
+        return f"{out}{sep}{err}"
+
+    def close(self) -> None:
+        """Read the last of the output, stop the server, destroy its job."""
+        if self._closed:
+            return
+        with suppress(TeError):
+            self.output()
+        self._closed = True
+        with suppress(TeError):
+            self._job.stop()
+        self._job.destroy()
+
+
+def _launch(pco, program, argv, cwd, path):
+    def _setup(job):
+        return (job.stdout.attach_filter(name="packetdrill_stdout",
+                                         readable=True),
+                job.stderr.attach_filter(name="packetdrill_stderr",
+                                         readable=True))
+
+    prog, args = _command(program, argv, cwd, path)
+    return _tool.launch(pco, prog, args, setup=_setup, quiet=True)
+
+
+@contextmanager
+def run(pco, opts: Opts, *, program: str = "packetdrill",
+        cwd: str | None = None, path: str | None = None):
+    """Run one script (LOCAL or CLIENT); yield a :class:`Packetdrill`.
+
+    *cwd* is the directory the scripts' relative paths (``./defaults.sh``)
+    are read in; *path* is put in front of the job's ``PATH``.
+
+    Example::
+
+        with packetdrill.run(pco, opts, cwd="/srv/pkt") as p:
+            res = p.wait()
+            assert res.passed, res.message
+    """
+    if opts.mode is Mode.SERVER:
+        raise ValueError("run() runs a script: use serve() for SERVER")
+    job, (out, err) = _launch(pco, program, opts.to_argv(), cwd, path)
+    with _tool.running(Packetdrill(job, out, err)) as p:
+        yield p
+
+
+@contextmanager
+def serve(pco, *, wire_server_dev: str, program: str = "packetdrill",
+          path: str | None = None):
+    """Run the wire server (SERVER); yield a :class:`Server`.
+
+    Wait for ``Server.listening()`` before starting the CLIENT half.
+    """
+    argv = Opts(Mode.SERVER, wire_server_dev=wire_server_dev).to_argv()
+    job, (out, err) = _launch(pco, program, argv, None, path)
+    with _tool.running(Server(pco, job, out, err)) as s:
+        yield s

@@ -154,3 +154,180 @@ def test_parse_passed_ignores_text():
 
 def test_parse_passed_empty_fixture():
     assert parse_result(True, _text("passed.txt")).passed
+
+
+# -- running ----------------------------------------------------------------
+
+from pyte.errors import TimeoutError as TeTimeoutError  # noqa: E402
+from pyte.job import JobStatus, StatusKind  # noqa: E402
+from pyte.testing import fake_shim  # noqa: E402,F401
+from pyte.tools import packetdrill  # noqa: E402
+
+
+class _Msg:
+    def __init__(self, data):
+        self.data = data
+
+
+class _Filter:
+    def __init__(self, text=""):
+        self.text = text
+
+    def read_all(self, timeout=None):
+        return self.text
+
+    def drain(self, timeout=0):
+        text, self.text = self.text, ""
+        return [_Msg(text)] if text else []
+
+
+class _Chan:
+    def __init__(self, text=""):
+        self.text = text
+
+    def attach_filter(self, name=None, readable=False, **kw):
+        return _Filter(self.text)
+
+
+class _Job:
+    def __init__(self, status=JobStatus(StatusKind.EXITED, 0), out="",
+                 err="", hang=False):
+        self.status, self.hang = status, hang
+        self.stdout, self.stderr = _Chan(out), _Chan(err)
+        self.events = []
+
+    def start(self):
+        self.events.append("start")
+
+    def wait(self, timeout=None):
+        if self.hang and "stop" not in self.events:
+            raise TeTimeoutError(1, "wait")
+        return self.status
+
+    def stop(self, *a, **k):
+        self.events.append("stop")
+
+    def destroy(self, *a, **k):
+        self.events.append("destroy")
+
+
+class _Done:
+    def __init__(self, stdout):
+        self.stdout = stdout
+
+
+class _Pco:
+    def __init__(self, job, ss=""):
+        self.job_ = job
+        self.calls = []
+        self.ran = []
+        self.ss = ss
+
+    def job(self, program, args=None, env=None, stdin=False, quiet=False):
+        self.calls.append((program, args, env, quiet))
+        return self.job_
+
+    def run(self, program, args=None, **kw):
+        self.ran.append((program, args))
+        return _Done(self.ss)
+
+
+_LOCAL = Opts(Mode.LOCAL, script="a.pkt", local_ip="192.0.2.1")
+
+
+def test_run_plain_has_no_shell(fake_shim):  # noqa: F811
+    pco = _Pco(_Job())
+    with packetdrill.run(pco, _LOCAL) as p:
+        assert p.wait().passed
+    assert pco.calls == [("packetdrill", _LOCAL.to_argv(), None, True)]
+    assert pco.job_.events[0] == "start" and pco.job_.events[-1] == "destroy"
+
+
+def test_run_wraps_cwd(fake_shim):  # noqa: F811
+    pco = _Pco(_Job())
+    with packetdrill.run(pco, _LOCAL, cwd="/srv/pkt", program="/o/pd"):
+        pass
+    prog, args, env, _ = pco.calls[0]
+    assert (prog, env) == ("sh", None)
+    assert args == ["-c", 'cd "$1" && shift && exec "$@"', "sh",
+                    "/srv/pkt", "/o/pd", *_LOCAL.to_argv()]
+
+
+def test_run_wraps_path_in_the_shell_not_the_environment(
+        fake_shim):  # noqa: F811
+    pco = _Pco(_Job())
+    with packetdrill.run(pco, _LOCAL, path="/opt/bin", cwd="/srv"):
+        pass
+    prog, args, env, _ = pco.calls[0]
+    assert env is None and prog == "sh"
+    assert args[:2] == ["-c", 'PATH="$1:$PATH"; export PATH; shift; '
+                        'cd "$1" && shift && exec "$@"']
+    assert args[3:6] == ["/opt/bin", "/srv", "packetdrill"]
+
+
+def test_run_rejects_server_mode(fake_shim):  # noqa: F811
+    with pytest.raises(ValueError, match="serve"):
+        with packetdrill.run(_Pco(_Job()), Opts(Mode.SERVER)):
+            pass
+
+
+def test_wait_nonzero_exit_is_result(fake_shim):  # noqa: F811
+    err = ("a.pkt:12: error handling packet: timing error\n"
+           "script packet:  0.1 . 1:1(0) ack 1\n"
+           "actual packet:  0.9 . 1:1(0) ack 1\n")
+    job = _Job(JobStatus(StatusKind.EXITED, 1), out="hello\n", err=err)
+    with packetdrill.run(_Pco(job), _LOCAL) as p:
+        res = p.wait()
+    assert not res.passed and res.kind is ErrorKind.TIMING
+    assert res.line == 12 and res.actual_packet == "0.9 . 1:1(0) ack 1"
+    assert res.raw == "hello\n" + err      # both channels, stdout first
+
+
+def test_wait_signal_is_a_failure(fake_shim):  # noqa: F811
+    job = _Job(JobStatus(StatusKind.SIGNALED, 11), err="Segmentation\n")
+    with packetdrill.run(_Pco(job), _LOCAL) as p:
+        assert not p.wait().passed
+
+
+def test_wait_timeout_gives_timeout_kind(fake_shim):  # noqa: F811
+    job = _Job(hang=True, out="partial\n")
+    with packetdrill.run(_Pco(job), _LOCAL) as p:
+        res = p.wait(timeout=5)
+    assert (res.passed, res.kind, res.line) == (False, ErrorKind.TIMEOUT,
+                                                None)
+    assert "did not end within 5 s" in res.message
+    assert res.raw == "partial\n"
+    assert "stop" in job.events
+
+
+def test_serve_argv(fake_shim):  # noqa: F811
+    job = _Job()
+    pco = _Pco(job)
+    with packetdrill.serve(pco, wire_server_dev="eth1", path="/o/bin"):
+        pass
+    prog, args, env, quiet = pco.calls[0]
+    assert (prog, env, quiet) == ("sh", None, True)
+    assert args == ["-c", 'PATH="$1:$PATH"; export PATH; shift; exec "$@"',
+                    "sh", "/o/bin", "packetdrill", "--ip_version=ipv4",
+                    "--wire_server", "--wire_server_dev=eth1"]
+    assert job.events[-2:] == ["stop", "destroy"]
+
+
+def test_serve_listening_looks_at_ss(fake_shim):  # noqa: F811
+    ss = ("State  Recv-Q Send-Q Local Address:Port\n"
+          "LISTEN 0      5      0.0.0.0:8081  0.0.0.0:*\n")
+    with packetdrill.serve(_Pco(_Job(), ss=ss),
+                           wire_server_dev="eth1") as s:
+        assert s.listening()
+    pco = _Pco(_Job(), ss="LISTEN 0 5 0.0.0.0:80801 0.0.0.0:*\n")
+    with packetdrill.serve(pco, wire_server_dev="eth1") as s:
+        assert not s.listening()
+    assert pco.ran == [("ss", ["-ltn"])]
+
+
+def test_serve_output_collects_so_far(fake_shim):  # noqa: F811
+    job = _Job(out="up\n", err="oops\n")
+    with packetdrill.serve(_Pco(job), wire_server_dev="eth1") as s:
+        assert s.output() == "up\noops\n"
+        assert s.output() == "up\noops\n"     # kept, not lost on re-read
+    assert s.output() == "up\noops\n"
