@@ -158,6 +158,7 @@ def test_parse_passed_empty_fixture():
 
 # -- running ----------------------------------------------------------------
 
+import contextlib  # noqa: E402
 import signal as signal_mod  # noqa: E402
 
 from pyte.errors import TeError  # noqa: E402
@@ -247,7 +248,17 @@ class _Pco:
         self.calls = []
         self.ran = []
         self.ran_kw = []
+        self.ran_silent = []
+        self.silent = 0
         self.ss = ss
+
+    @contextlib.contextmanager
+    def silent_pass(self):
+        self.silent += 1
+        try:
+            yield
+        finally:
+            self.silent -= 1
 
     def job(self, program, args=None, env=None, stdin=False, quiet=False):
         self.calls.append((program, args, env, quiet))
@@ -256,6 +267,7 @@ class _Pco:
     def run(self, program, args=None, **kw):
         self.ran.append((program, args))
         self.ran_kw.append(kw)
+        self.ran_silent.append(self.silent)
         return _Done(self.ss)
 
 
@@ -360,13 +372,23 @@ def test_serve_output_collects_so_far(fake_shim):  # noqa: F811
     assert s.output() == "up\noops\n"
 
 
-def test_listening_is_quiet(fake_shim):  # noqa: F811
+def test_listening_is_quiet(fake_shim, monkeypatch):  # noqa: F811
+    from pyte import log
+    seen = []
+    for name in ("ring", "info", "warn", "error", "verb"):
+        if hasattr(log, name):
+            monkeypatch.setattr(log, name, lambda m, *a, **k: seen.append(m))
     ss = "LISTEN 0 5 0.0.0.0:8081 0.0.0.0:*\n"
     for text in (ss, ""):
         pco = _Pco(_Job(hang=True), ss=text)
         with packetdrill.serve(pco, wire_server_dev="eth1") as s:
-            s.listening()
-        assert pco.ran_kw == [{"quiet": True, "log_level": None}]
+            seen.clear()
+            assert s.listening() == bool(text)
+            assert seen == []
+        # An ordinary job under silent_pass: no "Running on" line, no
+        # RPC rows; a call that fails is still warned by the job itself.
+        assert pco.ran_kw == [{"log_level": None}]
+        assert pco.ran_silent == [1]
 
 
 def test_listening_false_when_job_exited(fake_shim):  # noqa: F811
@@ -437,3 +459,10 @@ def test_server_close_is_retryable(fake_shim):  # noqa: F811
     s.close()           # and now it is a no-op
     assert job.events.count("destroy") == 2
     cm.__exit__(None, None, None)
+
+
+def test_empty_cwd_is_no_cwd(fake_shim):  # noqa: F811
+    pco = _Pco(_Job())
+    with packetdrill.run(pco, _LOCAL, cwd=""):
+        pass
+    assert pco.calls[0][:2] == ("packetdrill", _LOCAL.to_argv())

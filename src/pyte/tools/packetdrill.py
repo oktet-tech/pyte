@@ -238,6 +238,7 @@ def _command(program: str, argv: list[str], cwd: str | None,
     with ``PATH="$1:$PATH"`` ahead of the ``cd`` for *path*.
     """
     path = path or None         # "" would put the current directory on PATH
+    cwd = cwd or None           # and `cd ""` is an error
     if cwd is None and path is None:
         return program, argv
     script = ""
@@ -362,12 +363,15 @@ class Server:
 
         True only while the server's own job runs and a listener on the
         port exists, so a server half left by an earlier run does not
-        count.  Asks ``ss -ltn`` on the agent in a quiet job that logs
-        nothing, and never waits for the server.
+        count.  Asks ``ss -ltn`` on the agent in a job that logs nothing, and never waits for the server.
         """
         if not self.alive():
             return False
-        done = self._pco.run("ss", ["-ltn"], quiet=True, log_level=None)
+        # Not a quiet job (that says "Running on ..." per poll): a job
+        # made under silent_pass logs nothing, its RPCs included, and
+        # still warns when one of its calls fails.
+        with self._pco.silent_pass():
+            done = self._pco.run("ss", ["-ltn"], log_level=None)
         return bool(_LISTENER.search(done.stdout))
 
     def _drain(self) -> None:
