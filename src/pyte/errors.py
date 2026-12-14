@@ -141,6 +141,10 @@ class PingError(ToolError):
     """ping failed or its output cannot be parsed."""
 
 
+class PacketdrillError(ToolError):
+    """packetdrill failed to run or its output cannot be interpreted."""
+
+
 class IperfError(ToolError):
     """iperf/iperf3 failed or its output cannot be parsed."""
 

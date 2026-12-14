@@ -1,0 +1,4 @@
+tcp_zerocopy_basic.pkt:24: error handling packet: live packet field ttl: expected: 63 (0x3f) vs actual: 64 (0x40)
+   script packet:  0.000894 P. 1:4001(4000) ack 1 
+actual #0 packet:  0.000960 . 1:1001(1000) ack 1 win 256 
+actual #1 packet:  0.000969 . 1001:2001(1000) ack 1 win 256 

@@ -1,0 +1,3 @@
+tcp_fastopen_server_basic-no-setsockopt.pkt:16: error handling packet: live packet field ipv4_total_length: expected: 48 (0x30) vs actual: 60 (0x3c)
+script packet:  0.000289 S. 0:0(0) ack 11 <mss 1460,nop,nop,sackOK>
+actual packet:  0.000523 S. 0:0(0) ack 1 win 65535 <mss 1460,nop,nop,sackOK,FO 168a4d377ca6b910,nop,nop>
