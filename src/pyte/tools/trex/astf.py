@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 
 from pyte import log, mi
 from pyte._cleanup import cleanup_all
-from pyte.errors import ProcessOutputUnsupportedError, RemotePythonError, TrexError
+from pyte.errors import ProcessOutputUnsupportedError, RemotePythonError, TrexError, CpuOverloadError
 from pyte.process import Output, Process
 from pyte.tools.trex import _agent
 from pyte.tools.trex import _astf_ops as _ops
@@ -44,6 +44,8 @@ CONNECT_TIMEOUT = 30.0
 #: wait, so the agent-side client is always the one that times out first
 #: and can report *why* the traffic did not finish.
 WAIT_MARGIN = 30.0
+
+MAX_CPU_UTIL = 85.0
 
 #: Decade thresholds and prefixes for :func:`_rate`, largest first.
 _SI_STEPS = ((1e9, "G"), (1e6, "M"), (1e3, "K"), (1.0, ""))
@@ -357,6 +359,10 @@ class Client:
         try:
             while until is None or until():
                 glob = self.get_global()
+
+                if glob.cpu_util >= MAX_CPU_UTIL:
+                    raise CpuOverloadError(f"{glob.cpu_util=} >= {MAX_CPU_UTIL=}", series=series)
+
                 traffic = self.get_traffic()
                 now = time.time() - t0
                 series.add(_stats.Snapshot(t=now, glob=glob,

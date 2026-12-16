@@ -313,6 +313,13 @@ class TimeoutError(TeError, builtins.TimeoutError):
     """TE_ETIMEDOUT from a TE call (job receive, csap recv, ...)."""
 
 
+class CpuOverloadError(Exception):
+    """Exceeding the allowable CPU load threshold"""
+    def __init__(self, message: str, series: object):
+        super().__init__(message)
+        self.series = series
+
+
 class TestFail(Exception):
     """Raise (or call test.fail()) to fail the test with a message.
 
