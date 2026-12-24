@@ -71,21 +71,40 @@ class Opts:
         ``-i`` seconds between packets; None uses ping's 1s default.
     interface:
         ``-I`` source address or interface; None lets ping choose.
+    ipv4:
+        ``-4``: use IPv4 only.
+    reply_timeout:
+        ``-W`` seconds to wait for a reply; None uses ping's default.
+    pmtu:
+        ``-M`` path MTU discovery: ``"do"`` (set DF and do not
+        fragment), ``"want"`` or ``"dont"`` (leave DF clear).
+    identifier:
+        ``-e`` identifier of the echo requests; None lets ping choose.
+    pattern:
+        ``-p`` payload pattern, up to 16 bytes in hex.
     """
     destination: str
     packet_count: int | None = None
     packet_size: int | None = None
     interval: float | None = None
     interface: str | None = None
+    ipv4: bool = False
+    reply_timeout: float | None = None
+    pmtu: str | None = None
+    identifier: int | None = None
+    pattern: str | None = None
 
     def __post_init__(self) -> None:
         if not self.destination:
             raise ValueError("Opts.destination is required")
+        if self.pmtu not in (None, "do", "want", "dont"):
+            raise ValueError(f"Opts.pmtu must be do, want or dont, not {self.pmtu!r}")
 
     def to_argv(self) -> list[str]:
         """Build the ping argument list (without argv[0]).
 
-        Mirrors ping_binds order: -c, -s, -i, -I, then destination.
+        Mirrors ping_binds order: -c, -s, -i, -I, then the options
+        the C TAPI does not have (-4, -W, -M, -e, -p), then destination.
         """
         argv: list[str] = []
         if self.packet_count is not None:
@@ -96,6 +115,16 @@ class Opts:
             argv += ["-i", str(self.interval)]
         if self.interface is not None:
             argv += ["-I", self.interface]
+        if self.ipv4:
+            argv.append("-4")
+        if self.reply_timeout is not None:
+            argv += ["-W", f"{self.reply_timeout:g}"]
+        if self.pmtu is not None:
+            argv += ["-M", self.pmtu]
+        if self.identifier is not None:
+            argv += ["-e", str(self.identifier)]
+        if self.pattern is not None:
+            argv += ["-p", self.pattern]
         argv.append(self.destination)
         return argv
 

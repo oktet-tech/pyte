@@ -41,6 +41,22 @@ def test_to_argv_omits_unset():
     assert argv == ["-c", "2", "::1"]
 
 
+def test_to_argv_puts_the_options_beyond_the_c_tapi_after_the_interface():
+    argv = Opts(
+        destination="192.0.2.1", packet_count=1, interface="192.0.2.9", ipv4=True,
+        reply_timeout=2, pmtu="dont", identifier=4660, pattern="6e61707473",
+    ).to_argv()
+    assert argv == [
+        "-c", "1", "-I", "192.0.2.9", "-4", "-W", "2", "-M", "dont",
+        "-e", "4660", "-p", "6e61707473", "192.0.2.1",
+    ]
+
+
+def test_pmtu_takes_only_the_modes_ping_knows():
+    with pytest.raises(ValueError, match="pmtu"):
+        Opts(destination="192.0.2.1", pmtu="never")
+
+
 def test_destination_required():
     with pytest.raises(ValueError, match="destination"):
         Opts(destination="")
