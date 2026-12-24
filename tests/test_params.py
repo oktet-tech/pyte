@@ -273,3 +273,12 @@ def test_compound_does_not_alias_the_callers_fields():
     c = Compound("x", fields)
     fields["a"] = "2"
     assert c["a"] == "1"
+
+
+
+def test_enum_takes_a_tuple_of_texts_and_returns_the_text():
+    assert Params({"transport": "tcp"}).enum("transport", ("udp", "tcp")) == "tcp"
+    assert Params({}).enum("transport", ("udp", "tcp"), None) is None
+    from pyte.errors import ParamError
+    with pytest.raises(ParamError, match=r"want one of \[.tcp., .udp.\]"):
+        Params({"transport": "sctp"}).enum("transport", ("udp", "tcp"))

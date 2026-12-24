@@ -134,7 +134,8 @@ class _Readers:
         """
         return self._read(name, default, _to_flag, "TRUE or FALSE")
 
-    def enum(self, name: str, mapping: dict[str, object] | type[_enum.Enum],
+    def enum(self, name: str,
+             mapping: dict[str, object] | type[_enum.Enum] | tuple[str, ...],
              default=_UNSET) -> object:
         """The value *mapping* gives for the parameter's text.
 
@@ -145,9 +146,16 @@ class _Readers:
 
         The dict form is for a parameter whose texts are not the
         values of an Enum, or a test that takes only some of them.
+
+        A tuple of texts is for a test that wants the text itself and
+        only needs it checked::
+
+            transport = p.enum("transport", ("udp", "tcp"))
         """
         if isinstance(mapping, type) and issubclass(mapping, _enum.Enum):
             mapping = {str(member.value): member for member in mapping}
+        elif isinstance(mapping, tuple):
+            mapping = {text: text for text in mapping}
 
         def conv(value):
             if value not in mapping:
